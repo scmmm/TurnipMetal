@@ -126,7 +126,6 @@ static_assert(int(MTLSamplerMinMagFilterNearest) == VK_FILTER_NEAREST && int(MTL
 @end
 
 @implementation AdrenoDepthStencil {
-    bool _test, _write, _stencil;
     VkCompareOp _compare;
     VkStencilOpState _front, _back;
 }

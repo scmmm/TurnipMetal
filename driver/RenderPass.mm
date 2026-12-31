@@ -230,19 +230,26 @@ bool RenderPass::onlyLoads() {
     return only;
 }
 
-// Drops the colour attachments that no draw touches and the pass leaves as they were, or as nobody may read them: it would still find
-// tile memory or memory for them. Core Animation gives each of its passes a memoryless one that few use.
-void RenderPass::leaveOutUnused(uint8_t usedColors) {
+// Drops attachments that no draw touches and the pass leaves as they were, or as nobody may read them: it would still find
+// tile memory or memory for them. Core Animation gives each of its passes memoryless attachments that few use.
+void RenderPass::leaveOutUnused(uint8_t usedColors, bool usedDepth, bool usedStencil) {
     for (uint32_t i = 0; i < _colors; i++) {
         Attachment &one = _color[i];
         if (!one.texture) continue;
         const bool cleared = one.load == MTLLoadActionClear;
-        if (!(usedColors >> i & 1) && !resolves(one.store) && !(cleared && stores(one.store))) one = {};
+        if (!keepRenderAttachment({(usedColors >> i & 1) != 0, cleared, stores(one.store), resolves(one.store), false})) one = {};
         else if (one.texture.storageMode == MTLStorageModeMemoryless && !cleared) {
             one.load = MTLLoadActionClear;             // to zero, as Metal's memoryless textures begin
             one.clear = clearColor({}, one.texture->_shape.pixelFormat);
         }
     }
+    // Picking a stencil sample by depth reads the depth attachment even when no draw tests depth.
+    if (_depth.texture &&
+        !keepRenderAttachment({usedDepth, _depth.load == MTLLoadActionClear, stores(_depth.store), resolves(_depth.store), picks(_stencil)}))
+        _depth = {};
+    if (_stencil.texture &&
+        !keepRenderAttachment({usedStencil, _stencil.load == MTLLoadActionClear, stores(_stencil.store), resolves(_stencil.store), false}))
+        _stencil = {};
 }
 
 // The GPU moves blocks between memory and its tile memory fast, and anything else by drawing it.
@@ -346,14 +353,17 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
     std::vector<uint64_t> tiles;
     VkRect2D drawn = {};
     uint8_t usedColors = 0;
+    bool usedDepth = false, usedStencil = false;
     hazards.beginEncoder();
     for (PassPart *part : parts) {
         matters |= part->commandsMatter();
         drawn = join(drawn, part->drawn);
         usedColors |= part->usedColors;
+        usedDepth |= part->usedDepth;
+        usedStencil |= part->usedStencil;
         if (part->tiles.address) tiles.push_back(part->tiles.address);
     }
-    leaveOutUnused(usedColors);
+    leaveOutUnused(usedColors, usedDepth, usedStencil);
     const bool partial = onlyLoads();
     Copies targets;
     if (matters || !partial) {

@@ -6,6 +6,7 @@
 #import "MeshDraws.h"
 #import "States.h"
 #import "Texture.h"
+#include "AttachmentUses.h"
 
 #include <algorithm>
 #include <span>
@@ -43,6 +44,7 @@ struct PassPart {
     bool draws, readsArguments;                        // from memory, or whole commands
     VkRect2D drawn;                                    // the scissors of every draw together
     uint8_t usedColors;                                // the colour attachments that a draw may have written or read
+    bool usedDepth, usedStencil;                       // whether any draw may have tested or written depth or stencil
     Slice tiles;                                       // a shader::Tiles, for functions that reach into them if there are any
     uint32_t sampleBytes, tileBytes, colorBytes;       // that these need in it, at least: of a sample, a tile and a pixel
     bool commandsMatter() const { return draws || !queries.empty(); }
@@ -82,7 +84,7 @@ private:
         visit(_stencil);
     }
     NSString *_Nullable describe(MTLRenderPassDescriptor *descriptor);  // or why it cannot be a pass
-    void leaveOutUnused(uint8_t usedColors);
+    void leaveOutUnused(uint8_t usedColors, bool usedDepth, bool usedStencil);
     VkRect2D inWholeBlocks(VkRect2D area, const adreno::Device *gpu) const;
     bool onlyLoads();                                  // drawing nothing in this pass changes nothing
     void resolvePicked(Recording &recording) const;    // what the attachments of this GPU cannot resolve themselves

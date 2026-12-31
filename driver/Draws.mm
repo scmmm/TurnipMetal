@@ -432,6 +432,10 @@ bool Draws::prepare(const Topology &topology, bool meshed) {
         vkCmdSetPrimitiveTopology(_commands, topology.vulkan);
         vkCmdSetPrimitiveRestartEnable(_commands, topology.restarts);
     }
+    const float minBound = _depthBounds ? (*_depthBounds)[0] : 0.f;
+    const float maxBound = _depthBounds ? (*_depthBounds)[1] : 1.f;
+    _part.usedDepth |= drawUsesDepth(_depthStencil && _depthStencil->_test, _depthStencil && _depthStencil->_write, minBound, maxBound);
+    _part.usedStencil |= drawUsesStencil(_depthStencil && _depthStencil->_stencil);
     _part.drawn = join(_part.drawn, _scissor);
     _part.draws = true;
     return true;
@@ -529,6 +533,7 @@ void Draws::dispatchThreadsPerTile(MTLSize threads) {
 // Commands bring pipelines that are not known here, and only PIPELINE's samples are theirs too.
 void Draws::expectPipelines(AdrenoIndirectCommands *commands) {
     _part.usedColors = 0xff;
+    _part.usedDepth = _part.usedStencil = true;
     if (!commands->_layout.work) {                     // any of the encoder's buffers may be theirs
         // A pipeline's own stride stays until another pipeline's or a command's.
         if (disputedStrides(_recording.device))

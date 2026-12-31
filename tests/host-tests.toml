@@ -86,6 +86,14 @@ c++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-
 '''
 
 [[test]]
+name = "attachment-uses"
+paths = ["driver/AttachmentUses.h", "driver/RenderPass.h", "driver/RenderPass.mm", "driver/Draws.mm", "driver/States.h", "driver/States.mm", "tests/attachment_uses.cpp"]
+run = '''
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tests/attachment_uses.cpp -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "copy-uses"
 paths = ["driver/CopyUses.h", "driver/Texture.h", "driver/RenderPass.mm", "tests/copy_uses.cpp"]
 run = '''

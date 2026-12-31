@@ -12,7 +12,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (uint32_t)slotWithLodMin:(float)min max:(float)max;  // for as long as this sampler exists
 @end
 
-@interface AdrenoDepthStencil : _MTLDepthStencilState
+@interface AdrenoDepthStencil : _MTLDepthStencilState {
+@public
+    bool _test, _write, _stencil;
+}
 - (instancetype)initWithDevice:(AdrenoDevice *)device descriptor:(MTLDepthStencilDescriptor *)descriptor;
 - (void)setIn:(VkCommandBuffer)commands;
 @end
