@@ -148,5 +148,34 @@ int main() {
         m.set(3, false);
         assert(m.matching(0, ~0ull) == 0);
     }
+    // DispatchCache caches threadgroup selection and skips redundant concurrent same-scope ordering.
+    {
+        DispatchCache c;
+        const uint32_t tg0[3] = {0, 0, 0}, tg64[3] = {64, 1, 1}, tg128[3] = {128, 1, 1}, tgY[3] = {64, 2, 1}, tgZ[3] = {64, 1, 2};
+        assert(!c.threadgroupMatches(tg0) && !c.threadgroupMatches(tg64));
+        c.setFitting(tg64);
+        assert(c.threadgroupMatches(tg64) && !c.threadgroupMatches(tg128) && !c.threadgroupMatches(tgY) && !c.threadgroupMatches(tgZ));
+        c.invalidateFitting();
+        assert(!c.threadgroupMatches(tg0) && !c.threadgroupMatches(tg64));
+
+        assert(c.needsMemoryOrder(false, false, false, 1));
+        assert(c.needsIndirectOrder(false, false, 1, 1));
+        c.markOrdered(1, 1);
+        assert(!c.needsMemoryOrder(false, false, false, 1));
+        assert(!c.needsIndirectOrder(false, false, 1, 1));
+
+        // Serial, force, memory/indirect change, scope advance, and resetOrder all trigger ordering.
+        assert(c.needsMemoryOrder(true, false, false, 1));
+        assert(c.needsMemoryOrder(false, true, false, 1));
+        assert(c.needsMemoryOrder(false, false, true, 1));
+        assert(c.needsMemoryOrder(false, false, false, 2));
+        assert(c.needsIndirectOrder(true, false, 1, 1));
+        assert(c.needsIndirectOrder(false, true, 1, 1));
+        assert(c.needsIndirectOrder(false, false, 2, 1));
+        assert(c.needsIndirectOrder(false, false, 1, 2));
+        c.resetOrder();
+        assert(c.needsMemoryOrder(false, false, false, 1));
+        assert(c.needsIndirectOrder(false, false, 1, 1));
+    }
     return 0;
 }

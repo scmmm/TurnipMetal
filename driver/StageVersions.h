@@ -96,3 +96,32 @@ struct CopiedTextureMask {
     }
     uint64_t matching(unsigned half, uint64_t used) const { return bits[half] & used; }
 };
+
+// Caches compute pipeline threadgroup selection (0 = invalidated; Pipeline.mm rejects 0-sized threadgroups) and concurrent-scope ordering
+// (orderedScope = 0 is unreachable since HazardTracker::_scope starts at 1 in Hazards.h).
+struct DispatchCache {
+    uint32_t threads[3] = {};
+    uint32_t orderedScope = 0;
+    uint64_t orderedIndirect = 0;
+
+    bool threadgroupMatches(const uint32_t (&asked)[3]) const {
+        return threads[0] && threads[0] == asked[0] && threads[1] == asked[1] && threads[2] == asked[2];
+    }
+    void setFitting(const uint32_t (&asked)[3]) {
+        threads[0] = asked[0];
+        threads[1] = asked[1];
+        threads[2] = asked[2];
+    }
+    void invalidateFitting() { threads[0] = 0; }
+    bool needsMemoryOrder(bool serial, bool force, bool memoryChanged, uint32_t currentScope) const {
+        return serial || force || memoryChanged || orderedScope != currentScope;
+    }
+    bool needsIndirectOrder(bool serial, bool force, uint64_t indirectVersion, uint32_t currentScope) const {
+        return serial || force || orderedIndirect != indirectVersion || orderedScope != currentScope;
+    }
+    void markOrdered(uint32_t currentScope, uint64_t indirectVersion) {
+        orderedScope = currentScope;
+        orderedIndirect = indirectVersion;
+    }
+    void resetOrder() { orderedScope = 0; }
+};

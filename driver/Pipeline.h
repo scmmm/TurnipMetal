@@ -106,5 +106,8 @@ uint32_t disputedStrides(AdrenoDevice *device);
 - (nullable AdrenoComputePipeline *)pipelineForCommandsIn:(Recording &)recording;           // with _forCommands
 - (bool)takesThreadgroup:(MTLSize)size;                // as it is
 @end
+inline AdrenoComputePipeline *_Nullable computePipelineForCoded(AdrenoComputePipeline *pipeline, uint64_t coded, Recording &recording) {
+    return coded == pipeline->_kernel.arguments.codedTextures ? pipeline : [pipeline pipelineForCodedTextures:coded in:recording];
+}
 
 NS_ASSUME_NONNULL_END
