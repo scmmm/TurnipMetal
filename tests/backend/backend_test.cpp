@@ -2035,6 +2035,87 @@ static void aClosedQueueFinishesItsJobs() {
     fake::finishAtOnce(true);
 }
 
+static void aBlockedQueueDoesNotStallReclaim() {
+    fake::finishAtOnce(false);
+    Queue *slow = makeQueue(device), *fast = makeQueue(device);
+    Event *gate = makeEvent(device, 0);
+    // Keep one live allocation in each pool so reclaiming transient ranges never churns an empty extra block.
+    const Allocation sharedAnchor = allocation(64), cachedAnchor = allocation(64, Storage::Cached);
+    const Allocation oldMem = allocation(500);
+    const uint32_t oldSlot = reserveTexture(device, 2);
+
+    // Block slow queue on an unsignalled event while oldMem and oldSlot are still live.
+    VkCommandBuffer slowCmd = commands();
+    CHECK(vkEndCommandBuffer(slowCmd) == VK_SUCCESS);
+    const EventPoint wait = {gate, 1};
+    CHECK(submit(device, slow, {&slowCmd, 1}, {}, {&wait, 1}, {}));
+    free(device, oldMem);
+    releaseSlot(device, oldSlot);
+
+    // Allocations made after slow was submitted must still reclaim on fast queue without leaking BOs or slots.
+    const Allocation firstShared = allocation(1024), firstCached = allocation(1024, Storage::Cached);
+    const uint32_t firstSlot = reserveTexture(device, 2), firstPool = reservePool(device, 2);
+    CHECK(firstSlot != oldSlot);
+    free(device, firstShared);
+    free(device, firstCached);
+    releaseSlot(device, firstSlot);
+    releaseSlot(device, firstPool);
+    const uint64_t liveBefore = fake::liveBytes();
+    for (int i = 0; i < 400; i++) {
+        const Allocation nextShared = allocation(1024), nextCached = allocation(1024, Storage::Cached);
+        const uint32_t nextSlot = reserveTexture(device, 2), nextPool = reservePool(device, 2);
+        CHECK(nextShared.address != oldMem.address && nextSlot != oldSlot);
+        CHECK(nextSlot == firstSlot && nextPool == firstPool);
+        VkCommandBuffer fastCmd = commands();
+        CHECK(run(fast, fastCmd));
+        free(device, nextShared);
+        free(device, nextCached);
+        releaseSlot(device, nextSlot);
+        releaseSlot(device, nextPool);
+        fake::finish(1);                               // finishes fastCmd; slowCmd stays blocked on gate
+        recycle(device, fastCmd);
+    }
+    CHECK(fake::liveBytes() == liveBefore);
+
+    // A closed queue behind the stalled slow queue must still drop once its own job completes.
+    Queue *ephemeral = makeQueue(device);
+    VkCommandBuffer ephCmd = commands();
+    CHECK(run(ephemeral, ephCmd));
+    freeQueue(device, ephemeral);
+    fake::finish(1);
+    recycle(device, ephCmd);
+    const unsigned closesBefore = fake::calls[GpuMethodClose];
+    const Allocation probe = allocation(500);
+    CHECK(fake::calls[GpuMethodClose] == closesBefore + 1);
+    free(device, probe);
+
+    // A resource allocated after slow was submitted, then freed after signalling gate, must stay protected until slow finishes.
+    const uint32_t signalledSlot = reserveTexture(device, 3);
+    signal(device, gate, 1);
+    releaseSlot(device, signalledSlot);
+    const uint32_t beforeSlowDone = reserveTexture(device, 3);
+    CHECK(beforeSlowDone != signalledSlot);
+    releaseSlot(device, beforeSlowDone);
+
+    // Unblock slow queue and confirm both oldSlot and signalledSlot now reclaim.
+    fake::finish(1);
+    recycle(device, slowCmd);
+    const uint32_t r1 = reserveTexture(device, 2), r2 = reserveTexture(device, 2);
+    CHECK(r1 != r2 && (r1 == oldSlot || r2 == oldSlot) && (r1 == firstSlot || r2 == firstSlot));
+    const uint32_t s1 = reserveTexture(device, 3), s2 = reserveTexture(device, 3);
+    CHECK(s1 != s2 && (s1 == signalledSlot || s2 == signalledSlot) && (s1 == beforeSlowDone || s2 == beforeSlowDone));
+    releaseSlot(device, r1);
+    releaseSlot(device, r2);
+    releaseSlot(device, s1);
+    releaseSlot(device, s2);
+    free(device, sharedAnchor);
+    free(device, cachedAnchor);
+    freeEvent(device, gate);
+    freeQueue(device, slow);
+    freeQueue(device, fast);
+    fake::finishAtOnce(true);
+}
+
 static void aCommandBufferIsUsedAgain(Queue *queue) {
     VkCommandBuffer buffer = commands();
     CHECK(run(queue, buffer));
@@ -2113,6 +2194,7 @@ int main(int, char **arguments) {
     eventsCrossProcesses();
     oneOfSeveralEventsIsEnough();
     aClosedQueueFinishesItsJobs();
+    aBlockedQueueDoesNotStallReclaim();
     aCommandBufferIsUsedAgain(queue);
     CHECK(endsWith(alone));
     fake::loseGpu();

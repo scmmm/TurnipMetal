@@ -48,12 +48,16 @@ bool makeHeap(Device *d) {
 
 static void reuse(Device *d) {
     Heap &heap = state(d).heap;
-    while (!heap.freed.empty() && state(d).jobs.done(heap.freed.front().first)) {
-        const uint32_t slot = heap.freed.front().second;
-        if (const uint8_t count = heap.counts[slot]) heap.free[count].push_back(slot);
-        else heap.freePools.emplace(heap.pools[slot], slot);
-        heap.freed.pop_front();
-    }
+    if (heap.freed.empty())
+        return;
+    const std::vector<uint64_t> pending = state(d).jobs.pendingSerials();
+    std::erase_if(heap.freed, [&](const Heap::Freed &one) {
+        if (!Jobs::done(pending, one.since, one.until))
+            return false;
+        if (const uint8_t count = heap.counts[one.slot]) heap.free[count].push_back(one.slot);
+        else heap.freePools.emplace(heap.pools[one.slot], one.slot);
+        return true;
+    });
 }
 
 static uint32_t touch(Device *d, uint32_t count) {
@@ -63,6 +67,7 @@ static uint32_t touch(Device *d, uint32_t count) {
     const uint32_t slot = heap.touched;
     heap.touched += count;
     heap.counts.resize(heap.touched);
+    heap.allocatedAt.resize(heap.touched);
     return slot;
 }
 
@@ -70,13 +75,18 @@ static uint32_t touch(Device *d, uint32_t count) {
 static uint32_t reserve(Device *d, uint32_t count) {
     Heap &heap = state(d).heap;
     reuse(d);
+    const uint64_t since = state(d).jobs.newest();
     if (std::vector<uint32_t> &free = heap.free[count]; !free.empty()) {
         const uint32_t slot = free.back();
         free.pop_back();
+        heap.allocatedAt[slot] = since;
         return slot;
     }
     const uint32_t slot = touch(d, count);
-    if (slot) heap.counts[slot] = uint8_t(count);
+    if (slot) {
+        heap.counts[slot] = uint8_t(count);
+        heap.allocatedAt[slot] = since;
+    }
     return slot;
 }
 
@@ -89,15 +99,20 @@ uint32_t reservePool(Device *d, uint32_t count) {
     Heap &heap = state(d).heap;
     std::lock_guard lock(heap.mutex);
     reuse(d);
+    const uint64_t since = state(d).jobs.newest();
     const uint32_t slots = count * emptySlots;
     if (auto fits = heap.freePools.lower_bound(slots); fits != heap.freePools.end() && fits->first / 2 <= slots) {
         const uint32_t slot = fits->second;
         heap.freePools.erase(fits);
+        heap.allocatedAt[slot] = since;
         memset(descriptor(heap, slot), 0, size_t(slots) * shader::heapSlotBytes);
         return slot;
     }
     const uint32_t slot = touch(d, slots);             // which nobody wrote
-    if (slot) heap.pools[slot] = slots;
+    if (slot) {
+        heap.pools[slot] = slots;
+        heap.allocatedAt[slot] = since;
+    }
     return slot;
 }
 
@@ -165,7 +180,7 @@ void releaseSlot(Device *d, uint32_t slot) {
         heap.samplers.erase(shared);
         heap.samplerAt.erase(sampler);
     }
-    heap.freed.push_back({state(d).jobs.newest(), slot});
+    heap.freed.push_back({heap.allocatedAt[slot], state(d).jobs.newest(), slot});
 }
 
 static void write(Device *d, uint32_t slot, VkDescriptorType type, const VkDescriptorDataEXT &data) {

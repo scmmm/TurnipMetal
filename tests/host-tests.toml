@@ -106,6 +106,14 @@ needs = ["METAL_COMPILER_LAB"]
 run = 'PYTHONDONTWRITEBYTECODE=1 METAL_COMPILER_LAB="$METAL_COMPILER_LAB" python3 -m unittest discover -s tests/compiler'
 
 [[test]]
+name = "job-tracker"
+paths = ["backend/job_tracker.h", "backend/jobs.cc", "backend/memory.cc", "backend/heap.cc", "backend/queue.cc", "backend/device.h", "tests/job_tracker.cpp"]
+run = '''
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tests/job_tracker.cpp -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "backend"
 paths = ["backend/", "mesa/", "shader_abi.h", "gpu_abi.h", "nir_commands.h", "SurfacePixels.h", "tests/backend/", "tools/metal_backend.py", "pins/mesa.lock.toml"]
 needs = ["METAL_MESA_SOURCE"]

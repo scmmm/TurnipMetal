@@ -37,9 +37,12 @@ static VkMemoryPropertyFlags properties(Storage storage) {
 }
 
 static void reuse(Device *d, Pool &pool) {
-    while (!pool.freed.empty() && state(d).jobs.done(pool.freed.front().job)) {
-        const Pool::Range range = pool.freed.front();
-        pool.freed.pop_front();
+    if (pool.freed.empty())
+        return;
+    const std::vector<uint64_t> pending = state(d).jobs.pendingSerials();
+    std::erase_if(pool.freed, [&](const Pool::Range &range) {
+        if (!Jobs::done(pending, range.since, range.until))
+            return false;
         util_vma_heap_free(&range.block->ranges, range.address, range.bytes);
         if (range.block->ranges.free_size == blockBytes && pool.blocks.size() > 1) {
             std::erase(pool.blocks, range.block);
@@ -47,13 +50,15 @@ static void reuse(Device *d, Pool &pool) {
             free(d, range.block->whole);
             delete range.block;
         }
-    }
+        return true;
+    });
 }
 
 static bool allocateRange(Device *d, VkDeviceSize bytes, VkDeviceSize alignment, Storage storage, Allocation *out) {
     Pool &pool = storage == Storage::Cached ? state(d).cached : state(d).writeCombined;
     std::unique_lock lock(pool.mutex);
     reuse(d, pool);
+    const uint64_t since = state(d).jobs.newest();
 
     const VkDeviceSize taken = align64(bytes, cacheLine);
     uint64_t address = 0;
@@ -71,6 +76,7 @@ static bool allocateRange(Device *d, VkDeviceSize bytes, VkDeviceSize alignment,
         pool.blocks.push_back(block);
         address = util_vma_heap_alloc(&block->ranges, taken, std::max(alignment, cacheLine));
     }
+    pool.allocatedAt[address] = since;
     lock.unlock();
 
     const VkDeviceSize offset = address - block->whole.address;
@@ -124,7 +130,12 @@ void free(Device *d, const Allocation &allocation) {
     }
     Pool &pool = allocation.block->cached ? state(d).cached : state(d).writeCombined;
     std::lock_guard lock(pool.mutex);
-    pool.freed.push_back({state(d).jobs.newest(), allocation.block, allocation.address, align64(allocation.bytes, cacheLine)});
+    uint64_t since = 0;
+    if (auto found = pool.allocatedAt.find(allocation.address); found != pool.allocatedAt.end()) {
+        since = found->second;
+        pool.allocatedAt.erase(found);
+    }
+    pool.freed.push_back({since, state(d).jobs.newest(), allocation.block, allocation.address, align64(allocation.bytes, cacheLine)});
 }
 
 bool givePages(Device *d, const Allocation &allocation) {
