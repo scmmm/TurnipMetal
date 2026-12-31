@@ -44,31 +44,46 @@ static void moveToHeap(tu_cmd_buffer *cmd, uint64_t address) {
     }
 }
 
-static std::vector<GpuPoint> points(std::span<const EventPoint> events) {
-    std::vector<GpuPoint> result;
-    for (const EventPoint &point : events)
-        result.push_back({point.event->handle, point.value});
-    return result;
+template <typename T, size_t Inline> struct SmallArray {
+    T stack[Inline];
+    std::vector<T> heap;
+    size_t count = 0;
+
+    explicit SmallArray(size_t n) : count(n) {
+        if (n > Inline)
+            heap.resize(n);
+    }
+    T *data() { return count > Inline ? heap.data() : stack; }
+    const T *data() const { return count > Inline ? heap.data() : stack; }
+    size_t size() const { return count; }
+    std::span<const T> span() const { return {data(), count}; }
+};
+
+static void fillPoints(std::span<const EventPoint> events, GpuPoint *out) {
+    for (size_t i = 0; i < events.size(); i++)
+        out[i] = {events[i].event->handle, events[i].value};
 }
 
 uint64_t submit(Device *d, Queue *queue, std::span<const VkCommandBuffer> commands, std::span<const SurfaceUse> surfaces,
                 std::span<const EventPoint> waits, std::span<const EventPoint> signals) {
-    std::vector<GpuSurfaceUse> uses;
-    for (const SurfaceUse &use : surfaces)
-        uses.push_back({.bo = tu_darwin_handle(tu_device_memory_from_handle(use.surface)->bo),
-                        .access = uint32_t(use.written ? GpuSurfaceRead | GpuSurfaceWrite : GpuSurfaceRead)});
-    const std::vector<GpuPoint> waited = points(waits), signalled = points(signals);
-    std::vector<vk_command_buffer *> buffers;
-    for (VkCommandBuffer handle : commands)
-        buffers.push_back(vk_command_buffer_from_handle(handle));
+    SmallArray<GpuSurfaceUse, 16> uses(surfaces.size());
+    for (size_t i = 0; i < surfaces.size(); i++)
+        uses.data()[i] = {.bo = tu_darwin_handle(tu_device_memory_from_handle(surfaces[i].surface)->bo),
+                          .access = uint32_t(surfaces[i].written ? GpuSurfaceRead | GpuSurfaceWrite : GpuSurfaceRead)};
+    SmallArray<GpuPoint, 16> waited(waits.size()), signalled(signals.size());
+    fillPoints(waits, waited.data());
+    fillPoints(signals, signalled.data());
+    SmallArray<vk_command_buffer *, 16> buffers(commands.size());
+    for (size_t i = 0; i < commands.size(); i++)
+        buffers.data()[i] = vk_command_buffer_from_handle(commands[i]);
     vk_queue_submit job = {.command_buffer_count = uint32_t(buffers.size()), .command_buffers = buffers.data()};
 
     std::lock_guard lock(state(d).submitting);
     for (VkCommandBuffer handle : commands)
         moveToHeap(tu_cmd_buffer_from_handle(handle), heapAddress(d));
-    queue->surfaces = uses;
-    queue->waits = waited;
-    queue->signals = signalled;
+    queue->surfaces = uses.span();
+    queue->waits = waited.span();
+    queue->signals = signalled.span();
     queue->value = 0;
     const bool accepted = queue->tu.vk.driver_submit(&queue->tu.vk, &job) == VK_SUCCESS;
     if (queue->value)                                  // the first jobs of a refused submission may be running

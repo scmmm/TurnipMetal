@@ -39,6 +39,12 @@ static tu_device_memory *takeKept(Device *d, VkDeviceSize bytes, uint32_t type) 
         std::lock_guard lock(kept.mutex);
         if (kept.pieces.empty())
             return nullptr;
+        const bool anyFits = std::ranges::any_of(kept.pieces, [&](const Kept::Piece &one) {
+            const VkDeviceSize has = one.memory->size;
+            return one.memory->vk.memory_type_index == type && has >= bytes && has <= bytes + bytes / 8;
+        });
+        if (!anyFits)
+            return nullptr;
         const Jobs::Unfinished unfinished(state(d).jobs);
         auto best = kept.pieces.end();
         for (auto one = kept.pieces.begin(); one != kept.pieces.end(); ++one) {

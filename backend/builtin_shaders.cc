@@ -19,7 +19,9 @@ namespace {
 
 // ---- the shaders of adreno::step
 
-nir_def *descriptor(nir_builder *b, nir_def *slot) { return nir_bindless_resource_ir3(b, 32, slot, .desc_set = 0); }
+nir_def *descriptor(nir_builder *b, nir_def *slot) {
+    return nir_bindless_resource_ir3(b, 32, slot, .desc_set = 0, .access = ACCESS_CAN_SPECULATE);
+}
 
 // CURVE, which goes on below zero as its mirror image.
 nir_def *mirrored(nir_builder *b, nir_def *x, nir_def *(*curve)(nir_builder *, nir_def *)) {
@@ -43,7 +45,8 @@ struct Rows {
     nir_def *record, *at;                              // a texel
 
     nir_def *load(uint32_t offset, unsigned words) const {
-        return nir_load_global(b, words, 32, nir_iadd_imm(b, record, offset), .access = ACCESS_NON_WRITEABLE, .align_mul = 4);
+        return nir_load_global(b, words, 32, nir_iadd_imm(b, record, offset),
+                               .access = gl_access_qualifier(ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER | ACCESS_CAN_SPECULATE), .align_mul = 4);
     }
     nir_def *word(uint32_t offset) const { return load(offset, 1); }
     nir_def *address(uint32_t offset) const { return nir_pack_64_2x32(b, load(offset, 2)); }

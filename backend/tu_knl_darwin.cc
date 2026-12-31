@@ -3,6 +3,7 @@
 #include "tu_knl_darwin.h"
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include "tu_cs.h"
@@ -96,8 +97,29 @@ static void sparse_vma_finish(struct tu_device *dev, struct tu_sparse_vma *vma) 
 
 using Streams = std::vector<GpuIb>;
 
-static void *submit_create(struct tu_device *) { return new Streams; }
-static void submit_finish(struct tu_device *, void *streams) { delete static_cast<Streams *>(streams); }
+struct StreamsStash {
+    std::atomic<Streams *> cached{nullptr};
+    ~StreamsStash() { delete cached.exchange(nullptr, std::memory_order_acq_rel); }
+};
+static StreamsStash streamsStash;
+
+static void *submit_create(struct tu_device *) {
+    if (Streams *streams = streamsStash.cached.exchange(nullptr, std::memory_order_acq_rel)) {
+        streams->clear();
+        return streams;
+    }
+    auto *streams = new Streams;
+    streams->reserve(8);
+    return streams;
+}
+static void submit_finish(struct tu_device *, void *submit) {
+    auto *streams = static_cast<Streams *>(submit);
+    if (streams->capacity() <= 64) {
+        streams->clear();
+        streams = streamsStash.cached.exchange(streams, std::memory_order_acq_rel);
+    }
+    delete streams;
+}
 
 // The entries are a command buffer, which begins by naming its thread and concurrent binning state, or Turnip's own.
 static void submit_add_entries(struct tu_device *, void *submit, struct tu_cs_entry *entries, unsigned count) {

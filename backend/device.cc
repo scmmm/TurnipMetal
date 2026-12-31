@@ -82,17 +82,24 @@ Device *open(io_service_t accelerator) {
     return device;
 }
 
+static mach_timebase_info_data_t timebase() {
+    static const mach_timebase_info_data_t host = [] {
+        mach_timebase_info_data_t value;
+        mach_timebase_info(&value);
+        return value;
+    }();
+    return host;
+}
+
 uint64_t hostTime(const Device *, uint64_t timestamp) {
-    mach_timebase_info_data_t host;
-    mach_timebase_info(&host);
+    const mach_timebase_info_data_t host = timebase();
     return kernel::page()->clock_zero + GpuTicksToNs(timestamp) * host.denom / host.numer;
 }
 
 uint64_t nanoseconds(uint64_t timestamp) { return timestamp == UINT64_MAX ? timestamp : GpuTicksToNs(timestamp); }
 
 uint64_t gpuTime(const Device *, uint64_t hostTime) {
-    mach_timebase_info_data_t host;
-    mach_timebase_info(&host);
+    const mach_timebase_info_data_t host = timebase();
     return (hostTime - kernel::page()->clock_zero) * host.numer / host.denom;
 }
 
