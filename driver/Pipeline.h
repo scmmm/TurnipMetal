@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #pragma once
 #import "Compiler.h"
+#include "StageVersions.h"
 
 #include <vector>
 
@@ -12,15 +13,6 @@ class Recording;
 struct StageInterface {
     shader::Arguments arguments;
     uint32_t constantSamplers[16];                     // heap slots
-};
-
-struct VertexBuffers {
-    uint32_t used;                                     // the Vulkan bindings the hardware fetches attributes from
-    uint32_t dynamicStrides;                           // those whose stride comes with the buffer
-    uint32_t strides[32];
-    uint64_t offsets[32];                              // shifted out of attributes wider than the hardware's 12-bit offset
-    uint8_t sources[32];                               // Metal buffer index for each Vulkan binding
-    bool shifted;                                      // any binding shifts its buffer or uses a slot other than its Metal index
 };
 
 // An object or mesh function, which runs as a compute function, see shader::MeshDraw; and a tile function, which is one.
@@ -80,6 +72,13 @@ struct KernelFunction {
 - (nullable NSString *)refusalForCommands;             // why commands cannot bring it
 - (uint64_t)addressForCommands;                        // of _forCommands, or zero
 @end
+// Inline fast paths mirroring pipelineForCodedTextures:in: and pipelineForRates:tenBitColors: in Pipeline.mm.
+inline AdrenoRenderPipeline *_Nullable renderPipelineForCoded(AdrenoRenderPipeline *pipeline, uint64_t coded, Recording &recording) {
+    return coded == pipeline->_fragment.arguments.codedTextures ? pipeline : [pipeline pipelineForCodedTextures:coded in:recording];
+}
+inline VkPipeline renderPipelineForPass(AdrenoRenderPipeline *pipeline, bool rates, uint8_t tenBitColors) {
+    return (!rates || pipeline->_ordered) && !tenBitColors ? pipeline->_pipeline : [pipeline pipelineForRates:rates tenBitColors:tenBitColors];
+}
 // One of those pipelines that a shader may give to a command, since it knows the ID or copies another command.
 AdrenoRenderPipeline *_Nullable chosenPipeline(AdrenoDevice *device, NSUInteger samples);
 // The vertex buffers whose stride one of them has and another leaves open.

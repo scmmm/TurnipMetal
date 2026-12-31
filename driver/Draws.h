@@ -80,7 +80,8 @@ private:
     void endQuery();
     void bindVertexBuffers(const VertexBuffers &wanted);
     void push(uint32_t offset, const auto &constants);
-    void writeArguments(BoundArguments &bound, const StageInterface &function, shader::Stage stage, const void *_Nullable draw);
+    void writeArguments(BoundArguments &bound, const StageInterface &function, shader::Stage stage, const void *_Nullable draw,
+                        bool forceMemories = true);
     bool prepare(MTLPrimitiveType type);
     bool prepare(const Topology &topology, bool meshed = false);
     bool prepare(KernelStage &stage, const KernelFunction &function, MTLSize threads, const void *_Nullable draw, MeshDraw::Run &run);
@@ -96,7 +97,12 @@ private:
     PassPart &_part;
     VkCommandBuffer _commands;
 
-    AdrenoRenderPipeline *__unsafe_unretained _Nullable _pipeline = nil;
+    const bool _passRated;
+    const uint8_t _passTenBitColors;
+    AdrenoRenderPipeline *__unsafe_unretained _Nullable _pipeline = nil, *_Nullable _fitting = nil;
+    const StageInterface *_Nullable _writtenVertex = nullptr, *_Nullable _writtenFragment = nullptr;
+    const VertexBuffers *_Nullable _boundVertexBuffers = nullptr;
+    VertexBufferVersions _vertexBufferVersions;
     bool _pipelineChanged = false, _colorMapChanged = false;
     VkPipeline _bound = VK_NULL_HANDLE;
     VkPrimitiveTopology _topology = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
