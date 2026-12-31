@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "adreno.h"
+#include "job_tracker.h"
 #include "tu_buffer.h"
 #include "tu_device.h"
 #include "tu_knl_darwin.h"
@@ -25,20 +26,21 @@ struct Queue : tu_darwin_queue {
 // when a part of one, a range of a shared block or a slot of the heap, can be used again.
 class Jobs {
 public:
-    uint64_t newest() const { return added.load(std::memory_order_acquire); }
-    bool done(uint64_t job);
-    void add(Queue *, uint64_t value);
+    uint64_t newest() const { return tracker.newest(); }
+    std::vector<uint64_t> pendingSerials();
+    static bool done(std::span<const uint64_t> pending, uint64_t since, uint64_t until) {
+        return JobTracker<Queue>::done(pending, since, until);
+    }
+    void add(Queue *, uint64_t value, bool signalsEvent = false);
+    void touch();
 
     Queue *open(tu_device *);
     void close(Queue *);                               // for good once its last job is done
 
 private:
-    struct Job { Queue *queue; uint64_t value; };
     static void drop(Queue *);
 
-    std::mutex mutex;                                  // also guards Turnip's list of queues
-    std::deque<Job> unfinished;
-    std::atomic<uint64_t> added = 0;
+    JobTracker<Queue> tracker;
 };
 
 // Memory cut into ranges, for requests too small to have their own.
@@ -51,7 +53,8 @@ struct Block {
 struct Pool {
     std::mutex mutex;
     std::vector<Block *> blocks;
-    struct Range { uint64_t job; Block *block; uint64_t address, bytes; };
+    struct Range { uint64_t since, until; Block *block; uint64_t address, bytes; };
+    std::unordered_map<uint64_t, uint64_t> allocatedAt;     // GPU address -> Jobs::newest() at allocation
     std::deque<Range> freed;                           // and maybe still in use by the GPU
 };
 
@@ -64,9 +67,11 @@ struct Heap {
     uint32_t capacity = 0, touched = 0;                // slots
     std::vector<uint32_t> free[2 + maxLevels];         // by how many slots there are in a row
     std::vector<uint8_t> counts;                       // which is kept at the first of them: zero for a pool
+    std::vector<uint64_t> allocatedAt;                 // Jobs::newest() when slot was last reserved
     std::unordered_map<uint32_t, uint32_t> pools;      // how many slots that has
     std::multimap<uint32_t, uint32_t> freePools;       // how many, and the first
-    std::deque<std::pair<uint64_t, uint32_t>> freed;   // job, slot
+    struct Freed { uint64_t since, until; uint32_t slot; };
+    std::deque<Freed> freed;
     struct Sampler { uint32_t slot, uses; };
     std::unordered_map<shader::SamplerState, Sampler, SamplerHash> samplers;
     std::unordered_map<uint32_t, shader::SamplerState> samplerAt;

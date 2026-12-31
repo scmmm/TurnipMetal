@@ -29,7 +29,10 @@ mach_port_t exportEvent(Device *, Event *event) {
 }
 
 uint64_t value(const Event *event) { return kernel::slot(event->slot); }
-void signal(Device *, Event *event, uint64_t value) { kernel::call(GpuMethodEventSignal, GpuPoint{event->handle, value}); }
+void signal(Device *d, Event *event, uint64_t value) {
+    state(d).jobs.touch();
+    kernel::call(GpuMethodEventSignal, GpuPoint{event->handle, value});
+}
 
 void freeEvent(Device *, Event *event) {
     kernel::call(GpuMethodClose, GpuHandle{event->handle});
@@ -72,7 +75,7 @@ uint64_t submit(Device *d, Queue *queue, std::span<const VkCommandBuffer> comman
     queue->value = 0;
     const bool accepted = queue->tu.vk.driver_submit(&queue->tu.vk, &job) == VK_SUCCESS;
     if (queue->value)                                  // the first jobs of a refused submission may be running
-        state(d).jobs.add(queue, queue->value);
+        state(d).jobs.add(queue, queue->value, !signalled.empty());
     return accepted ? queue->value : 0;
 }
 
