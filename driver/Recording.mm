@@ -111,9 +111,16 @@ void Recording::close() {
         if (vkEndCommandBuffer(segment.commands) != VK_SUCCESS) failWithoutMemoryFor(@"commands");
     }
     if (upkeep.lacksMemory()) failWithoutMemoryFor(@"arguments");
-    hazards.forEach([&](AdrenoMemory *memory, bool) { if (memory->_givenUp) failWithoutMemoryFor(@"a resource that was purgeable"); });
     // From here until it is done, and no longer, or their owners would find no surface free for the next frame.
-    hazards.forEach([](AdrenoMemory *memory, bool) { if (memory->_surface) IOSurfaceIncrementUseCount(memory->_surface); });
+    bool hasSurfaces = false;
+    hazards.forEach([&](AdrenoMemory *memory, bool) {
+        if (memory->_givenUp) failWithoutMemoryFor(@"a resource that was purgeable");
+        if (memory->_surface) {
+            IOSurfaceIncrementUseCount(memory->_surface);
+            hasSurfaces = true;
+        }
+    });
+    _hasSurfaces = hasSurfaces;
 }
 
 Recording::Times Recording::finish(bool ran) {
@@ -128,7 +135,8 @@ Recording::Times Recording::finish(bool ran) {
         if (NSString *shortage = meshMemory->shortage()) failWith(commandBufferError(MTLCommandBufferErrorOutOfMemory, shortage));
     meshMemory.reset();
     // A client may keep the command buffer long after; what it used is free from here on.
-    hazards.forEach([](AdrenoMemory *memory, bool) { if (memory->_surface) IOSurfaceDecrementUseCount(memory->_surface); });
+    if (_hasSurfaces) hazards.forEach([](AdrenoMemory *memory, bool) { if (memory->_surface) IOSurfaceDecrementUseCount(memory->_surface); });
+    _hasSurfaces = false;
     upkeep.release();
     hazards.clear();
     _segments.clear();

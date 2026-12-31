@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface AdrenoSampler : _MTLSamplerState {
 @public
     uint32_t _slot;
+    std::atomic<uint64_t> _retainer;                   // of the last Upkeep that retained this
 }
 - (instancetype)initWithDevice:(AdrenoDevice *)device descriptor:(MTLSamplerDescriptor *)descriptor;
 - (uint32_t)slotWithLodMin:(float)min max:(float)max;  // for as long as this sampler exists
@@ -15,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface AdrenoDepthStencil : _MTLDepthStencilState {
 @public
     bool _test, _write, _stencil;
+    std::atomic<uint64_t> _retainer;                   // of the last Upkeep that retained this
 }
 - (instancetype)initWithDevice:(AdrenoDevice *)device descriptor:(MTLDepthStencilDescriptor *)descriptor;
 - (void)setIn:(VkCommandBuffer)commands;

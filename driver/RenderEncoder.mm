@@ -8,7 +8,7 @@
 #import "IndirectCommands.h"
 #import "States.h"
 
-#include <memory>
+#include <optional>
 
 namespace {
 
@@ -24,24 +24,24 @@ adreno::Memory memoryOf(AdrenoBuffer *buffer, NSUInteger offset) {
 @implementation AdrenoRenderEncoder {
     Recording *_recording;
     PassSamples _samples;                              // of its own pass
-    std::unique_ptr<RenderPass> _ownPass;
-    std::unique_ptr<PassPart> _ownPart;
+    std::optional<RenderPass> _ownPass;
+    std::optional<PassPart> _ownPart;
     RenderPass *_pass;
     PassPart *_part;
-    std::unique_ptr<Draws> _draws;
+    std::optional<Draws> _draws;
 }
 
 - (instancetype)initWithCommandBuffer:(AdrenoCommandBuffer *)commandBuffer descriptor:(MTLRenderPassDescriptor *)descriptor {
     if (!(self = [super initWithCommandBuffer:commandBuffer])) return nil;
     _recording = commandBuffer->_recording.get();
     _samples = PassSamples(*_recording, descriptor);
-    _ownPass = std::make_unique<RenderPass>();
-    _ownPart = std::make_unique<PassPart>();
+    _ownPass.emplace();
+    _ownPart.emplace();
     NSString *problem = nil;
     if (!_ownPass->make(descriptor, &problem)) _recording->fail([@"renderCommandEncoderWithDescriptor: " stringByAppendingString:problem]);
-    _pass = _ownPass.get();
-    _part = _ownPart.get();
-    _draws = std::make_unique<Draws>(*_recording, *_pass, *_part, _recording->upkeep);
+    _pass = &*_ownPass;
+    _part = &*_ownPart;
+    _draws.emplace(*_recording, *_pass, *_part, _recording->upkeep);
     return self;
 }
 - (instancetype)initWithCommandBuffer:(AdrenoCommandBuffer *)commandBuffer pass:(RenderPass *)pass part:(PassPart *)part {
@@ -50,7 +50,7 @@ adreno::Memory memoryOf(AdrenoBuffer *buffer, NSUInteger offset) {
     _pass = pass;
     _part = part;
     _part->upkeep.begin(_recording->device);
-    _draws = std::make_unique<Draws>(*_recording, *_pass, *_part, _part->upkeep);
+    _draws.emplace(*_recording, *_pass, *_part, _part->upkeep);
     return self;
 }
 
@@ -105,7 +105,7 @@ adreno::Memory memoryOf(AdrenoBuffer *buffer, NSUInteger offset) {
     }                                                                                                                                 \
     - (void)set##NAME##SamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {                                          \
         AdrenoSampler *bound = (AdrenoSampler *)sampler;                                                                              \
-        if (bound) _draws->upkeep.retain(bound);                                                                                      \
+        if (bound) _draws->upkeep.retain(bound, bound->_retainer);                                                                    \
         _draws->TABLE.setSampler(bound ? bound->_slot : 0, index);                                                                    \
     }                                                                                                                                 \
     - (void)set##NAME##SamplerStates:(const id<MTLSamplerState> __unsafe_unretained [])samplers withRange:(NSRange)range {            \
@@ -116,7 +116,7 @@ adreno::Memory memoryOf(AdrenoBuffer *buffer, NSUInteger offset) {
                         lodMaxClamp:(float)max                                                                                        \
                             atIndex:(NSUInteger)index {                                                                               \
         AdrenoSampler *bound = (AdrenoSampler *)sampler;                                                                              \
-        if (bound) _draws->upkeep.retain(bound);                                                                                      \
+        if (bound) _draws->upkeep.retain(bound, bound->_retainer);                                                                    \
         _draws->TABLE.setSampler(bound ? [bound slotWithLodMin:min max:max] : 0, index);                                              \
     }                                                                                                                                 \
     - (void)set##NAME##SamplerStates:(const id<MTLSamplerState> __unsafe_unretained [])samplers                                       \

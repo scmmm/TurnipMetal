@@ -24,7 +24,7 @@ struct Attachment {
 
 // The draws of one encoder and what they need.
 struct PassPart {
-    VkCommandBuffer commands;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
     Upkeep upkeep;                                     // when it is encoded apart from the rest; else its encoder uses the recording's
     Accesses accesses;
     Copies copies;                                     // that the shaders use
@@ -41,12 +41,12 @@ struct PassPart {
     };
     std::vector<Query> queries;
     std::vector<MeshDraw> meshes;                      // the draws that have functions to run first
-    bool draws, readsArguments;                        // from memory, or whole commands
-    VkRect2D drawn;                                    // the scissors of every draw together
-    uint8_t usedColors;                                // the colour attachments that a draw may have written or read
-    bool usedDepth, usedStencil;                       // whether any draw may have tested or written depth or stencil
-    Slice tiles;                                       // a shader::Tiles, for functions that reach into them if there are any
-    uint32_t sampleBytes, tileBytes, colorBytes;       // that these need in it, at least: of a sample, a tile and a pixel
+    bool draws = false, readsArguments = false;        // from memory, or whole commands
+    VkRect2D drawn = {};                               // the scissors of every draw together
+    uint8_t usedColors = 0;                            // the colour attachments that a draw may have written or read
+    bool usedDepth = false, usedStencil = false;       // whether any draw may have tested or written depth or stencil
+    Slice tiles = {};                                  // a shader::Tiles, for functions that reach into them if there are any
+    uint32_t sampleBytes = 0, tileBytes = 0, colorBytes = 0;            // that these need in it, at least: of a sample, a tile and a pixel
     bool commandsMatter() const { return draws || !queries.empty(); }
 };
 

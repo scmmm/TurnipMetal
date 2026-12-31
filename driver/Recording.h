@@ -56,6 +56,7 @@ public:
     void waitForFence(AdrenoFence *fence, Units before);
 
     void close();                                      // before it is submitted
+    bool hasSurfaces() const { return _hasSurfaces; }
     const std::vector<Segment> &segments() const { return _segments; }
     const std::vector<AdrenoResidencySet *> &residencySets() const { return _residencySets; }
 
@@ -74,6 +75,7 @@ private:
     std::vector<AdrenoResidencySet *> _residencySets;
     NSError *_Nullable _failure = nil;
     Slice _times = {};                                 // the GPU's, when it starts and when it is done
+    bool _hasSurfaces = false;
     os_unfair_lock _lock = OS_UNFAIR_LOCK_INIT;
 };
 

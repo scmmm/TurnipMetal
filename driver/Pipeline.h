@@ -2,6 +2,7 @@
 #pragma once
 #import "Compiler.h"
 
+#include <atomic>
 #include <vector>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -63,6 +64,7 @@ struct KernelFunction {
     const shader::RenderPipeline *_Nullable _forCommands;               // how those of indirect command buffers bind it, unless refused
     MTL4PipelineDescriptor *_Nullable _unspecialized;                   // that leaves something of the attachments open
     MTLRenderPipelineReflection *_Nullable _reflection;                 // when Metal 4 was asked for it
+    std::atomic<uint64_t> _retainer;                   // of the last Upkeep that retained this
 }
 - (nullable instancetype)initWithDevice:(AdrenoDevice *)device
                              descriptor:(MTLRenderPipelineDescriptor *)descriptor
@@ -97,6 +99,7 @@ uint32_t disputedStrides(AdrenoDevice *device);
     uint32_t _imageblockBytes;                         // of a pixel
     const shader::KernelPipeline *_Nullable _forCommands;               // how those of indirect command buffers bind it, if they may
     MTLComputePipelineReflection *_Nullable _reflection;                // when Metal 4 was asked for it
+    std::atomic<uint64_t> _retainer;                   // of the last Upkeep that retained this
 }
 - (nullable instancetype)initWithDevice:(AdrenoDevice *)device
                              descriptor:(MTLComputePipelineDescriptor *)descriptor

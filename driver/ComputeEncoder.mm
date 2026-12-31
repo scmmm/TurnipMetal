@@ -7,14 +7,14 @@
 #import "IndirectCommands.h"
 #import "States.h"
 
-#include <memory>
+#include <optional>
 
 @implementation AdrenoComputeEncoder {
     Recording *_recording;
     MTLDispatchType _type;
     PassSamples _samples;
     Copies _copies;                                    // up to date
-    std::unique_ptr<Dispatches> _dispatches;
+    std::optional<Dispatches> _dispatches;
 }
 
 - (instancetype)initWithCommandBuffer:(AdrenoCommandBuffer *)commandBuffer dispatchType:(MTLDispatchType)type samples:(PassSamples)samples {
@@ -23,7 +23,7 @@
     _samples = std::move(samples);
     _samples.start(*_recording);
     _type = type;
-    _dispatches = std::make_unique<Dispatches>(*_recording, _copies, type == MTLDispatchTypeSerial);
+    _dispatches.emplace(*_recording, _copies, type == MTLDispatchTypeSerial);
     _recording->hazards.beginEncoder();
     return self;
 }
@@ -78,7 +78,7 @@
 }
 - (void)setSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
     AdrenoSampler *bound = (AdrenoSampler *)sampler;
-    if (bound) _recording->upkeep.retain(bound);
+    if (bound) _recording->upkeep.retain(bound, bound->_retainer);
     _dispatches->arguments.setSampler(bound ? bound->_slot : 0, index);
 }
 - (void)setSamplerStates:(const id<MTLSamplerState> __unsafe_unretained [])samplers withRange:(NSRange)range {
@@ -86,7 +86,7 @@
 }
 - (void)setSamplerState:(id<MTLSamplerState>)sampler lodMinClamp:(float)min lodMaxClamp:(float)max atIndex:(NSUInteger)index {
     AdrenoSampler *bound = (AdrenoSampler *)sampler;
-    if (bound) _recording->upkeep.retain(bound);
+    if (bound) _recording->upkeep.retain(bound, bound->_retainer);
     _dispatches->arguments.setSampler(bound ? [bound slotWithLodMin:min max:max] : 0, index);
 }
 - (void)setSamplerStates:(const id<MTLSamplerState> __unsafe_unretained [])samplers

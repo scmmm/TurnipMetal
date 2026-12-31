@@ -53,7 +53,7 @@ void Draws::end() {
 
 void Draws::setPipeline(AdrenoRenderPipeline *pipeline) {
     if (pipeline == _pipeline) return;
-    upkeep.retain(pipeline);
+    if (pipeline) upkeep.retain(pipeline, pipeline->_retainer);
     _pipeline = pipeline;
     _fitting = nil;
     _pipelineChanged = true;
@@ -61,7 +61,7 @@ void Draws::setPipeline(AdrenoRenderPipeline *pipeline) {
 
 void Draws::setDepthStencil(AdrenoDepthStencil *state) {
     if (_depthStencilValid && state == _depthStencil) return;
-    if (state) upkeep.retain(state);
+    if (state) upkeep.retain(state, state->_retainer);
     _depthStencil = state;
     _depthStencilValid = true;
     if (state) return [state setIn:_commands];

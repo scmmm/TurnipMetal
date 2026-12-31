@@ -8,7 +8,7 @@ Dispatches::Dispatches(Recording &recording, Copies &copies, bool serial) : _rec
 
 void Dispatches::setPipeline(AdrenoComputePipeline *pipeline) {
     if (pipeline == _pipeline) return;
-    _recording.upkeep.retain(pipeline);
+    if (pipeline) _recording.upkeep.retain(pipeline, pipeline->_retainer);
     _pipeline = pipeline;
     _coded = nil;
     _fitting = nil;

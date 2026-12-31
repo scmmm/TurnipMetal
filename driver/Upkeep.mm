@@ -34,29 +34,22 @@ uint64_t Upkeep::nextSerial() {
     return ++serial;
 }
 
-Slice Upkeep::allocate(size_t bytes, size_t alignment) {
-    size_t at = (_used + alignment - 1) & ~(alignment - 1);
-    if (_blocks.empty() || at + bytes > _blocks.back().memory.bytes) {
-        ArgumentBlock block = {};
-        os_unfair_lock_lock(&poolLock);
-        const bool pooled = bytes <= blockBytes && !pool().empty();
-        if (pooled) {
-            block = pool().back();
-            pool().pop_back();
-        }
-        os_unfair_lock_unlock(&poolLock);
-        _blocks.push_back(pooled ? block : makeBlock(_device->_gpu, std::max(bytes, blockBytes)));
-        at = 0;
+Slice Upkeep::allocateSlow(size_t bytes) {
+    ArgumentBlock block = {};
+    os_unfair_lock_lock(&poolLock);
+    const bool pooled = bytes <= blockBytes && !pool().empty();
+    if (pooled) {
+        block = pool().back();
+        pool().pop_back();
     }
-    _used = at + bytes;
-    const ArgumentBlock &block = _blocks.back();
-    return {static_cast<char *>(block.memory.contents) + at, block.memory.address + at};
-}
-
-Slice Upkeep::copy(const void *bytes, size_t length) {
-    Slice slice = allocate(length);
-    memcpy(slice.contents, bytes, length);
-    return slice;
+    os_unfair_lock_unlock(&poolLock);
+    _blocks.push_back(pooled ? block : makeBlock(_device->_gpu, std::max(bytes, blockBytes)));
+    const ArgumentBlock &active = _blocks.back();
+    _blockContents = static_cast<char *>(active.memory.contents);
+    _blockAddress = active.memory.address;
+    _blockBytes = active.memory.bytes;
+    _used = bytes;
+    return {_blockContents, _blockAddress};
 }
 
 bool Upkeep::lacksMemory() const { return !std::ranges::all_of(_blocks, &ArgumentBlock::isOfGpu); }
@@ -65,13 +58,22 @@ void Upkeep::absorb(Upkeep &&other) {
     std::ranges::move(other._objects, std::back_inserter(_objects));
     // The last block stays the one in use.
     _blocks.insert(_blocks.begin(), other._blocks.begin(), other._blocks.end());
-    if (_blocks.size() == other._blocks.size()) _used = other._used;
+    if (_blocks.size() == other._blocks.size()) {
+        _used = other._used;
+        _blockContents = other._blockContents;
+        _blockAddress = other._blockAddress;
+        _blockBytes = other._blockBytes;
+    }
     std::ranges::copy(other._commands, std::back_inserter(_commands));
     std::ranges::copy(other._queries, std::back_inserter(_queries));
     other._objects.clear();
     other._blocks.clear();
     other._commands.clear();
     other._queries.clear();
+    other._used = 0;
+    other._blockContents = nullptr;
+    other._blockAddress = 0;
+    other._blockBytes = 0;
 }
 
 void Upkeep::release() {
@@ -92,4 +94,7 @@ void Upkeep::release() {
     _commands.clear();
     _queries.clear();
     _used = 0;
+    _blockContents = nullptr;
+    _blockAddress = 0;
+    _blockBytes = 0;
 }

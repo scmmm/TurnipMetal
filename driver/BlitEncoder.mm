@@ -5,7 +5,7 @@
 #import "Tensor.h"
 #import "Transfers.h"
 
-#include <memory>
+#include <optional>
 
 namespace {
 
@@ -17,7 +17,7 @@ constexpr Units blitUnits = bit(UnitTransfer) | bit(UnitCompute);         // whi
     Recording *_recording;
     PassSamples _samples;
     Copies _copies;                                    // up to date
-    std::unique_ptr<Transfers> _transfers;
+    std::optional<Transfers> _transfers;
 }
 
 - (instancetype)initWithCommandBuffer:(AdrenoCommandBuffer *)commandBuffer samples:(PassSamples)samples {
@@ -25,7 +25,7 @@ constexpr Units blitUnits = bit(UnitTransfer) | bit(UnitCompute);         // whi
     _recording = commandBuffer->_recording.get();
     _samples = std::move(samples);
     _samples.start(*_recording);
-    _transfers = std::make_unique<Transfers>(*_recording, _copies, true);
+    _transfers.emplace(*_recording, _copies, true);
     _recording->hazards.beginEncoder();
     return self;
 }

@@ -5,6 +5,7 @@
 #include "Retirement.h"
 
 #include <algorithm>
+#include <atomic>
 #include <mach/mach_time.h>
 
 namespace {
@@ -62,6 +63,7 @@ struct Submissions::State {
     std::shared_ptr<QueueRetirement> retirement;
     uint64_t submitted;                                // the value of the last job
     NSMutableSet<AdrenoResidencySet *> *residencySets;
+    std::atomic<uint32_t> residencySetCount{0};
     std::shared_ptr<Calls> calls;                      // null until there is one
 };
 
@@ -89,7 +91,7 @@ std::shared_ptr<Submissions> Submissions::make(AdrenoDevice *device) {
         adreno::freeQueue(timeline.gpu, timeline.queue);
         adreno::freeEvent(timeline.gpu, timeline.alarm);
     });
-    std::shared_ptr<Submissions> made(new Submissions(std::make_unique<State>(State{device, queue, retirement, 0, [NSMutableSet set]})));
+    std::shared_ptr<Submissions> made(new Submissions(std::unique_ptr<State>(new State{device, queue, retirement, 0, [NSMutableSet set], 0})));
     [device add:made];
     return made;
 }
@@ -104,11 +106,13 @@ void Submissions::nameSurfaces(Recording &recording, std::vector<adreno::Surface
         if (known == uses.end()) uses.push_back({memory->_allocation.memory, written});
         else known->written |= written;
     };
-    recording.hazards.forEach(name);
+    if (recording.hasSurfaces()) recording.hazards.forEach(name);
     const auto nameResident = [&](AdrenoMemory *memory) { name(memory, false); };
     for (AdrenoResidencySet *set : recording.residencySets()) [set forEachSurface:nameResident];
-    @synchronized(_state->residencySets) {
-        for (AdrenoResidencySet *set in _state->residencySets) [set forEachSurface:nameResident];
+    if (_state->residencySetCount.load(std::memory_order_acquire)) {
+        @synchronized(_state->residencySets) {
+            for (AdrenoResidencySet *set in _state->residencySets) [set forEachSurface:nameResident];
+        }
     }
 }
 
@@ -221,11 +225,13 @@ void Submissions::add(const id<MTLResidencySet> __unsafe_unretained *sets, NSUIn
     @synchronized(_state->residencySets) {
         for (NSUInteger i = 0; i < count; i++)
             if (sets[i]) [_state->residencySets addObject:(AdrenoResidencySet *)sets[i]];
+        _state->residencySetCount.store(uint32_t(_state->residencySets.count), std::memory_order_release);
     }
 }
 void Submissions::remove(const id<MTLResidencySet> __unsafe_unretained *sets, NSUInteger count) {
     @synchronized(_state->residencySets) {
         for (NSUInteger i = 0; i < count; i++)
             if (sets[i]) [_state->residencySets removeObject:(AdrenoResidencySet *)sets[i]];
+        _state->residencySetCount.store(uint32_t(_state->residencySets.count), std::memory_order_release);
     }
 }
