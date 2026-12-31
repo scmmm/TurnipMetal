@@ -13,6 +13,7 @@
 #import "States.h"
 #import "Submissions.h"
 #import "Texture.h"
+#include "TextureLayout.h"
 #import "metal4/ArgumentTable.h"
 #import "metal4/CommandBuffer4.h"
 #import "metal4/Archive4.h"
@@ -91,6 +92,12 @@ void startThread(const char *name, std::function<void()> run) {
     };
     std::vector<Idle> _memoryless;                     // that no texture has, oldest first
     std::mutex _memorylessLock;
+    struct IdleStaging {
+        AdrenoBuffer *buffer;
+        Clock::time_point since;
+    };
+    std::vector<IdleStaging> _staging;                 // idle shared staging buffers, oldest first
+    std::mutex _stagingLock;
     std::atomic<bool> _trimming;
     dispatch_source_t _pressure;
 }
@@ -185,16 +192,56 @@ void startThread(const char *name, std::function<void()> run) {
     [self trimLater];
 }
 
+- (AdrenoBuffer *)takeStagingBuffer:(NSUInteger)bytes {
+    if (bytes && bytes <= stagingBufferMaxBytes) {
+        std::lock_guard lock(_stagingLock);
+        auto best = _staging.end();
+        for (auto one = _staging.begin(); one != _staging.end(); ++one) {
+            const uint64_t length = one->buffer->_length;
+            if (stagingBufferFits(length, bytes) && (best == _staging.end() || length < best->buffer->_length)) best = one;
+        }
+        if (best != _staging.end()) {
+            AdrenoBuffer *buffer = best->buffer;
+            _staging.erase(best);
+            return buffer;
+        }
+    }
+    return [[AdrenoBuffer alloc] initWithDevice:self length:bytes options:MTLResourceStorageModeShared];
+}
+
+- (void)giveStagingBuffer:(AdrenoBuffer *)buffer {
+    if (!buffer || !shouldKeepStagingBuffer(buffer->_length)) return;
+    std::vector<IdleStaging> old;                      // freed without the lock
+    {
+        std::lock_guard lock(_stagingLock);
+        _staging.push_back({buffer, Clock::now()});
+        if (_staging.size() > stagingBufferMaxKept) {
+            old.push_back(_staging.front());
+            _staging.erase(_staging.begin());
+        }
+    }
+    [self trimLater];
+}
+
 // Lets go of what has been idle for so long. True if there is more.
 - (bool)trim:(std::chrono::nanoseconds)age {
     std::vector<Idle> old;                             // freed without the lock
+    std::vector<IdleStaging> oldStaging;
     bool more;
+    const Clock::time_point latest = Clock::now() - age;
     {
         std::lock_guard lock(_memorylessLock);
-        const auto kept = std::ranges::find_if(_memoryless, [latest = Clock::now() - age](const Idle &one) { return one.since > latest; });
+        const auto kept = std::ranges::find_if(_memoryless, [&](const Idle &one) { return one.since > latest; });
         old.assign(_memoryless.begin(), kept);
         _memoryless.erase(_memoryless.begin(), kept);
         more = !_memoryless.empty();
+    }
+    {
+        std::lock_guard lock(_stagingLock);
+        const auto kept = std::ranges::find_if(_staging, [&](const IdleStaging &one) { return one.since > latest; });
+        oldStaging.assign(_staging.begin(), kept);
+        _staging.erase(_staging.begin(), kept);
+        more |= !_staging.empty();
     }
     return adreno::trim(_gpu, age) || more;
 }

@@ -144,9 +144,7 @@ uint32_t tenBit(uint32_t texel) {
     // The GPU's own layout: it moves the texels.
     const NSUInteger rowBytes = (region.size.width + info.blockWidth - 1) / info.blockWidth * info.blockBytes;
     const NSUInteger rows = (region.size.height + info.blockHeight - 1) / info.blockHeight, imageBytes = rowBytes * rows;
-    AdrenoBuffer *staging = [[AdrenoBuffer alloc] initWithDevice:_device
-                                                          length:imageBytes * region.size.depth
-                                                         options:MTLResourceStorageModeShared];
+    AdrenoBuffer *staging = [_device takeStagingBuffer:imageBytes * region.size.depth];
     if (!staging) return;
     auto forEachRow = [&](auto &&move) {
         for (NSUInteger z = 0; z < region.size.depth; z++)
@@ -156,11 +154,12 @@ uint32_t tenBit(uint32_t texel) {
     if (toTexture) forEachRow([&](char *texel, const char *line) { memcpy(texel, line, rowBytes); });
     const VkBufferImageCopy part = {.imageSubresource = layers, .imageOffset = offset, .imageExtent = extent};
     const VkImage image = _image;
-    [_device run:[&](VkCommandBuffer commands) {
+    const bool done = [_device run:[&](VkCommandBuffer commands) {
         if (toTexture) adreno::copy(commands, staging->_address, image, part);
         else adreno::copy(commands, image, staging->_address, part);
     } on:_memory];
     if (!toTexture) forEachRow([&](const char *texel, char *line) { memcpy(line, texel, rowBytes); });
+    if (done) [_device giveStagingBuffer:staging];
 }
 
 @end

@@ -3,6 +3,7 @@
 #import "Buffer.h"
 #import "Heap.h"
 #import "Sparse.h"
+#import "TextureLayout.h"
 #include "../SurfacePixels.h"
 
 #include <algorithm>
@@ -236,10 +237,26 @@ NSUInteger textureBufferBytes(MTLTextureDescriptor *descriptor) { return descrip
     const bool is3D = _shape.type == MTLTextureType3D;
     const bool is1D = _shape.type == MTLTextureType1D || _shape.type == MTLTextureType1DArray;
     VkImageUsageFlags usage = self.imageUsage;
-    // The memory of a copy is out of the CPU's reach, which has the rows themselves.
-    _hostTransfer = !layout && !_copied && self.storageMode != MTLStorageModePrivate && self.storageMode != MTLStorageModeMemoryless &&
-                    !_shape.tileBytes && !(_shape.usage & MTLTextureUsageRenderTarget) && _shape.samples == 1 &&
-                    (_features & VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT);
+    const format::Info &formatInfo = format::info(_shape.pixelFormat);
+    // The memory of a copy is out of the CPU's reach, which has the rows themselves. Turnip disables UBWC when HOST_TRANSFER_BIT is set,
+    // so only opt into host image transfer when the client opted out of GPU-optimized contents or the texture is too small to benefit from UBWC.
+    _hostTransfer = useHostImageTransfer({
+        .hasExplicitLayout = layout != nullptr,
+        .isCopied = _copied,
+        .cpuAccessible = self.storageMode != MTLStorageModePrivate && self.storageMode != MTLStorageModeMemoryless,
+        .isSparse = _shape.tileBytes != 0,
+        .isRenderTarget = (_shape.usage & MTLTextureUsageRenderTarget) != 0,
+        .optimizedContents = bool(_shape.optimizedContents),
+        .samples = unsigned(_shape.samples),
+        .formatSupportsHostTransfer = (_features & VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT) != 0,
+        .width = uint32_t(_shape.width),
+        .height = uint32_t(_shape.height),
+        .depth = uint32_t(_shape.depth),
+        .levels = uint32_t(_shape.levels),
+        .blockWidth = uint32_t(formatInfo.blockWidth),
+        .blockHeight = uint32_t(formatInfo.blockHeight),
+        .blockBytes = uint32_t(formatInfo.blockBytes),
+    });
     if (_hostTransfer) usage |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT;
     const VkImageCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
