@@ -51,7 +51,7 @@ void Dispatches::refreshCopies(const shader::Arguments &used) {
 }
 
 void Dispatches::push(uint32_t offset, uint64_t address) {
-    vkCmdPushConstants(_recording.commands(), _recording.device->_gpu->layout, VK_SHADER_STAGE_ALL, offset, sizeof address, &address);
+    vkCmdPushConstants(_recording.commands(0), _recording.device->_gpu->layout, VK_SHADER_STAGE_ALL, offset, sizeof address, &address);
 }
 
 // Puts a dispatch that has USED of the arguments, and reads INDIRECT before that, after everything it depends on. FROMMEMORY says that the
@@ -74,8 +74,9 @@ void Dispatches::order(const shader::Arguments &used, bool fromMemory, AdrenoMem
 void Dispatches::copyRegion(uint64_t to) {
     Barrier barrier;
     barrier.add(bit(UnitTransfer), bit(UnitCompute));
-    adreno::copyArguments(_recording.commands(), _region, to, sizeof(shader::Region) / sizeof(uint32_t));
-    record(_recording.commands(), barrier);
+    VkCommandBuffer commands = _recording.commands(bit(UnitTransfer));
+    adreno::copyArguments(commands, _region, to, sizeof(shader::Region) / sizeof(uint32_t));
+    record(commands, barrier);
 }
 
 // It has the threadgroup's size if the client gave none. False when it does not fit.
@@ -115,7 +116,7 @@ void Dispatches::dispatch(const adreno::Dispatch &asked, AdrenoMemory *indirect)
     const shader::Arguments &used = fitting->_kernel.arguments;
     const bool hasImageblock = used.threadgroupBuffers >> shader::imageblockMemory;
     if (hasImageblock && !placeImageblock(fitting, size)) return;
-    VkCommandBuffer commands = _recording.commands();
+    VkCommandBuffer commands = _recording.commands(Units(bit(UnitCompute) | (asked.indirect ? bit(UnitCommand) : 0)));
 
     const bool pipelineChanged = fitting != _bound;
     const bool memoryChanged = _arguments.memoryChanged();
@@ -203,7 +204,7 @@ void Dispatches::dispatchThreadsIndirect(uint64_t arguments) {
     refreshCopies(kernel.arguments);
     order(kernel.arguments, false, nil);
     _recording.step(adreno::Step::WriteDispatch, step.address, 1, 1);
-    VkCommandBuffer commands = _recording.commands();
+    VkCommandBuffer commands = _recording.commands(bit(UnitCompute) | bit(UnitCommand));
     Barrier barrier;
     barrier.add(bit(UnitCompute), bit(UnitCommand) | bit(UnitCompute));
     record(commands, barrier);
@@ -241,7 +242,7 @@ bool Dispatches::execute(AdrenoIndirectCommands *commands, NSRange range) {
     if (![commands dispatches:range] || (commands->_inheritsPipeline && !_pipeline)) return false;
     const adreno::CommandRange some = {commands->_buffer->_address, commands->_layout.stride, uint32_t(range.location), uint32_t(range.length)};
     const shader::KernelPipeline *pipeline;
-    if (range.length && prepareToExecute(commands, nil, &pipeline)) adreno::dispatch(_recording.commands(), some, pipeline);
+    if (range.length && prepareToExecute(commands, nil, &pipeline)) adreno::dispatch(_recording.commands(bit(UnitCompute) | bit(UnitCommand)), some, pipeline);
     return true;
 }
 bool Dispatches::execute(AdrenoIndirectCommands *commands, uint64_t range, AdrenoMemory *memory) {
@@ -249,7 +250,7 @@ bool Dispatches::execute(AdrenoIndirectCommands *commands, uint64_t range, Adren
     if (![commands dispatches:all] || (commands->_inheritsPipeline && !_pipeline)) return false;
     const shader::KernelPipeline *pipeline;
     if (!prepareToExecute(commands, memory, &pipeline)) return true;
-    adreno::dispatch(_recording.commands(), rangeFromGPU(commands, range, _recording.upkeep), pipeline);
+    adreno::dispatch(_recording.commands(bit(UnitCompute) | bit(UnitCommand)), rangeFromGPU(commands, range, _recording.upkeep), pipeline);
     return true;
 }
 

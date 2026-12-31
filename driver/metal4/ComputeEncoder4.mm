@@ -73,7 +73,7 @@
                               atIndex:(NSUInteger)index {
     AdrenoCounterHeap *heap = (AdrenoCounterHeap *)counterHeap;
     _recording->upkeep.retain(heap->_entries);
-    adreno::writeTimestamp(_recording->commands(), [heap addressOf:index], true);
+    adreno::writeTimestamp(_recording->commands(bit(UnitTransfer)), [heap addressOf:index], true);
 }
 
 // ---- order

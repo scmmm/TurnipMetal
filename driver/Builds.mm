@@ -272,7 +272,7 @@ void Builds::recordBuild(AdrenoAccelerationStructure *structure, Plan &plan, Pla
         next();
         reachAll();
     }
-    if (!adreno::build(_recording.device->_gpu, _recording.commands(), plan.build(), structure->_address, converted + bytes))
+    if (!adreno::build(_recording.device->_gpu, _recording.commands(buildUnits), plan.build(), structure->_address, converted + bytes))
         _recording.failWithoutMemoryFor(@"a pipeline");
     structure->_records = std::move(plan.records);
 }
@@ -318,7 +318,7 @@ void Builds::copy(AdrenoAccelerationStructure *source, AdrenoAccelerationStructu
     reach(source, buildUnits, 0);
     reach(destination, 0, computes);
     _recording.recordBarrier();
-    if (!adreno::copyStructure(_recording.device->_gpu, _recording.commands(), source->_address, destination->_address))
+    if (!adreno::copyStructure(_recording.device->_gpu, _recording.commands(buildUnits), source->_address, destination->_address))
         _recording.failWithoutMemoryFor(@"a pipeline");
     destination->_records = source->_records;
 }

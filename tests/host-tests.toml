@@ -55,7 +55,7 @@ c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-
 
 [[test]]
 name = "hazards"
-paths = ["driver/Hazards.h", "tests/hazards.cpp"]
+paths = ["driver/Hazards.h", "driver/Recording.h", "driver/Recording.mm", "tests/hazards.cpp"]
 run = '''
 c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tests/hazards.cpp -o "$OUT/t"
 "$OUT/t"

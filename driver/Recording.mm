@@ -13,9 +13,11 @@ NSError *commandBufferError(MTLCommandBufferError code, NSString *text) {
 Recording::Recording(AdrenoDevice *device) : device(device) { upkeep.begin(device); }
 Recording::~Recording() = default;
 
-VkCommandBuffer Recording::commands() {
+VkCommandBuffer Recording::commands(Units active) {
     if (_segments.empty() || !_segments.back().signals.empty()) _segments.emplace_back();
-    VkCommandBuffer &commands = _segments.back().commands;
+    Segment &segment = _segments.back();
+    segment.units |= active;
+    VkCommandBuffer &commands = segment.commands;
     if (commands) return commands;
     commands = adreno::begin(device->_gpu, VK_COMMAND_BUFFER_LEVEL_PRIMARY, nullptr);
     upkeep.retain(commands);
@@ -36,7 +38,8 @@ void Recording::step(adreno::Step step, uint64_t record, uint32_t width, uint32_
 }
 void Recording::step(adreno::Step step, uint64_t record, const adreno::Dispatch &grid) {
     steps++;
-    if (!adreno::step(device->_gpu, commands(), step, record, grid)) failWithoutMemoryFor(@"a pipeline");
+    const Units active = Units(bit(UnitCompute) | (grid.indirect ? bit(UnitCommand) : 0));
+    if (!adreno::step(device->_gpu, commands(active), step, record, grid)) failWithoutMemoryFor(@"a pipeline");
 }
 
 void Recording::failWith(NSError *error) {
@@ -102,11 +105,9 @@ void Recording::close() {
     if (last) adreno::writeTimestamp(last, _times.address + offsetof(Times, end), true);
     else if (_segments.empty()) _segments.emplace_back();
     // What later command buffers find in memory is what this one left there, so no hazard reaches from one into the next.
-    Barrier everything;
-    everything.add(everyUnit, everyUnit);
     for (const Segment &segment : _segments) {
         if (!segment.commands) continue;
-        record(segment.commands, everything);
+        record(segment.commands, closingBarrier(segment.units));
         if (vkEndCommandBuffer(segment.commands) != VK_SUCCESS) failWithoutMemoryFor(@"commands");
     }
     if (upkeep.lacksMemory()) failWithoutMemoryFor(@"arguments");

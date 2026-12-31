@@ -21,6 +21,7 @@ using QueueCall = void (^)(adreno::Queue *_Nonnull queue);
 struct Segment {
     QueueCall _Nullable call;                          // before all of it
     VkCommandBuffer _Nullable commands;
+    Units units = 0;                                   // that ran in commands, so close() flushes only them
     std::vector<adreno::EventPoint> waits, signals;
 };
 
@@ -29,8 +30,11 @@ public:
     explicit Recording(AdrenoDevice *device);
     ~Recording();
 
-    VkCommandBuffer commands();                        // to record in, outside any render pass
-    void recordBarrier() { record(commands(), hazards.take()); }        // in front of the current scope
+    VkCommandBuffer commands(Units active);            // to record work of ACTIVE units, outside any render pass
+    void recordBarrier() {                             // in front of the current scope
+        const Barrier barrier = hazards.take();
+        if (!barrier.empty()) record(commands(0), barrier);
+    }
     // Does STEP in the current scope with the record at that address, and says what memory it reads and writes, where that is known.
     void step(adreno::Step step, uint64_t record, uint32_t width, uint32_t height, std::initializer_list<AdrenoMemory *_Nullable> read = {},
               AdrenoMemory *_Nullable written = nil);

@@ -101,7 +101,7 @@ void Recorded::add(OpenPass &&encoded, MTL4RenderEncoderOptions options) {
 - (void)writeTimestampIntoHeap:(id<MTL4CounterHeap>)counterHeap atIndex:(NSUInteger)index {
     AdrenoCounterHeap *heap = (AdrenoCounterHeap *)counterHeap;
     _recorded->recording->upkeep.retain(heap->_entries);
-    adreno::writeTimestamp(_recorded->recording->commands(), [heap addressOf:index], true);
+    adreno::writeTimestamp(_recorded->recording->commands(bit(UnitTransfer)), [heap addressOf:index], true);
 }
 - (void)resolveCounterHeap:(id<MTL4CounterHeap>)counterHeap
                  withRange:(NSRange)range

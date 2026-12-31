@@ -221,6 +221,11 @@ int main() {
         if (tracker.scope() != initial + 2) failures++, fprintf(stderr, "scope did not advance on beginEncoder\n");
         tracker.clear();
         if (tracker.scope() != initial) failures++, fprintf(stderr, "scope did not reset on clear\n");
+        expect("empty segment emits no closing barrier", closingBarrier(0), {});
+        expect("compute-only segment waits only on compute", closingBarrier(compute), waiting(UnitCompute, everyUnit));
+        expect("transfer-only segment waits only on transfer", closingBarrier(transfer), waiting(UnitTransfer, everyUnit));
+        expect("render-only segment excludes compute and transfer", closingBarrier(attachment | vertex | fragment),
+               both(both(waiting(UnitAttachment, everyUnit), waiting(UnitVertex, everyUnit)), waiting(UnitFragment, everyUnit)));
     }
     return failures != 0;
 }

@@ -41,6 +41,13 @@ struct Barrier {
     bool operator==(const Barrier &) const = default;
 };
 
+// What later command buffers wait for at the end of a segment: every unit that ran in it, before any unit of the next.
+inline Barrier closingBarrier(Units activeUnits) {
+    Barrier barrier;
+    if (activeUnits) barrier.add(activeUnits, everyUnit);
+    return barrier;
+}
+
 struct Access {
     Units reads = 0, writes = 0;
 };

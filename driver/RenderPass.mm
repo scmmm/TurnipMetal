@@ -308,7 +308,7 @@ void RenderPass::resolvePicked(Recording &recording) const {
             .imageExtent = {_width, _height, 1},
         };
         copy.imageSubresource.aspectMask = aspect;
-        adreno::copy(recording.commands(), from, one.resolveTexture->_image, copy);
+        adreno::copy(recording.commands(bit(UnitTransfer)), from, one.resolveTexture->_image, copy);
     };
     if (samples.depth) fill(_depth, samples.depth, VK_IMAGE_ASPECT_DEPTH_BIT);
     if (samples.stencil) fill(_stencil, samples.stencil, VK_IMAGE_ASPECT_STENCIL_BIT);
@@ -347,9 +347,8 @@ bool RenderPass::describeTiles(Recording &recording, std::span<PassPart *const> 
 void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) {
     if (recording.failure()) return;
     Hazards &hazards = recording.hazards;
-    VkCommandBuffer commands = recording.commands();
 
-    bool matters = false;
+    bool matters = false, readsArguments = false, hasMeshes = false;
     std::vector<uint64_t> tiles;
     VkRect2D drawn = {};
     uint8_t usedColors = 0;
@@ -357,6 +356,8 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
     hazards.beginEncoder();
     for (PassPart *part : parts) {
         matters |= part->commandsMatter();
+        readsArguments |= part->readsArguments;
+        hasMeshes |= !part->meshes.empty();
         drawn = join(drawn, part->drawn);
         usedColors |= part->usedColors;
         usedDepth |= part->usedDepth;
@@ -392,7 +393,7 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         if (!part->meshes.empty())                     // what is there for every stage is there for theirs
             for (const auto &[memory, access] : part->accesses.entries())
                 hazards.access(memory, access.reads & bit(UnitVertex) ? bit(UnitCompute) : 0, access.writes & bit(UnitVertex) ? bit(UnitCompute) : 0);
-        for (const PassPart::Query &query : part->queries) vkCmdResetQueryPool(commands, query.pool, query.index, 1);
+        for (const PassPart::Query &query : part->queries) vkCmdResetQueryPool(recording.commands(bit(UnitTransfer)), query.pool, query.index, 1);
     }
     if (matters || !partial) {
         bool found = true;
@@ -410,6 +411,12 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         adreno::Memory zeroed = {};
         if (!tiles.empty() && !describeTiles(recording, parts, zeroed)) return recording.failWithoutMemoryFor(@"imageblocks and threadgroup memory");
         recording.recordBarrier();
+        Units passUnits = bit(UnitAttachment);
+        if (matters) passUnits |= bit(UnitVertex) | bit(UnitFragment);
+        if (readsArguments) passUnits |= bit(UnitCommand);
+        if (!tiles.empty() || hasMeshes) passUnits |= bit(UnitCompute);
+        if (zeroed.bytes) passUnits |= bit(UnitTransfer);
+        VkCommandBuffer commands = recording.commands(passUnits);
         if (zeroed.bytes) {
             adreno::fill(commands, zeroed, 0);
             Barrier filled;
@@ -464,11 +471,12 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         recording.recordBarrier();
         recording.upkeep.retain(_visibility);
     }
+    VkCommandBuffer queryCommands = counted ? recording.commands(Units(bit(UnitTransfer) | (_accumulates ? bit(UnitCommand) : 0))) : VK_NULL_HANDLE;
     for (PassPart *part : parts) {
         for (const PassPart::Query &query : part->queries) {
             const uint64_t result = _visibility->_address + query.offset;
-            if (_accumulates) adreno::addResult(commands, query.pool, query.index, recording.upkeep.allocate(sizeof result).address, result);
-            else adreno::copyResult(commands, query.pool, query.index, result);
+            if (_accumulates) adreno::addResult(queryCommands, query.pool, query.index, recording.upkeep.allocate(sizeof result).address, result);
+            else adreno::copyResult(queryCommands, query.pool, query.index, result);
         }
         for (const PassPart::FenceUse &update : part->updates) recording.updateFence(update.fence, update.units);
         recording.upkeep.absorb(std::move(part->upkeep));

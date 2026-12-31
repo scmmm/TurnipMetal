@@ -110,14 +110,14 @@ void Transfers::copy(AdrenoBuffer *source, NSUInteger sourceOffset, AdrenoBuffer
 void Transfers::copy(AdrenoBuffer *source, AdrenoBuffer *destination, std::span<const VkBufferCopy> regions) {
     order(source, destination);
     for (const auto &[from, to, bytes] : regions)
-        adreno::copy(_recording.commands(), source->_address + from, destination->_address + to, bytes);
+        adreno::copy(_recording.commands(bit(UnitTransfer)), source->_address + from, destination->_address + to, bytes);
 }
 
 // Writes copies of PATTERN: the GPU fills whole words, and has the rest copied.
 void Transfers::fill(AdrenoBuffer *buffer, NSRange range, uint32_t pattern) {
     if (!range.length) return;
     order(nil, buffer);
-    VkCommandBuffer commands = _recording.commands();
+    VkCommandBuffer commands = _recording.commands(bit(UnitTransfer));
     const NSUInteger begin = range.location, end = NSMaxRange(range);
     const NSUInteger firstWord = std::min((begin + 3) & ~NSUInteger(3), end), lastWord = std::max(end & ~NSUInteger(3), firstWord);
     if (lastWord > firstWord) adreno::fill(commands, {buffer->_address + firstWord, lastWord - firstWord}, pattern);
@@ -141,7 +141,7 @@ bool Transfers::copy(const Rows &source, const Place &destination, MTLSize size,
     VkBufferImageCopy region;
     if (!describe(destination, source, size, options, &region)) return false;
     order(source.buffer, destination.texture);
-    adreno::copy(_recording.commands(), source.buffer->_address + source.offset, destination.texture->_image, region);
+    adreno::copy(_recording.commands(bit(UnitTransfer)), source.buffer->_address + source.offset, destination.texture->_image, region);
     return true;
 }
 bool Transfers::copy(const Place &source, const Rows &destination, MTLSize size, MTLBlitOption options) {
@@ -158,7 +158,7 @@ bool Transfers::copy(const Place &source, const Rows &destination, MTLSize size,
     VkBufferImageCopy region;
     if (!describe(source, destination, size, options, &region)) return false;
     order(source.texture, destination.buffer);
-    adreno::copy(_recording.commands(), source.texture->_image, destination.buffer->_address + destination.offset, region);
+    adreno::copy(_recording.commands(bit(UnitTransfer)), source.texture->_image, destination.buffer->_address + destination.offset, region);
     return true;
 }
 
@@ -171,12 +171,12 @@ void Transfers::copy(AdrenoTexture *source, AdrenoTexture *destination, const st
             };
             const VkImageBlit region = {one.srcSubresource, {one.srcOffset, corner(one.srcOffset)},
                                         one.dstSubresource, {one.dstOffset, corner(one.dstOffset)}};
-            vkCmdBlitImage(_recording.commands(), source->_image, VK_IMAGE_LAYOUT_GENERAL, destination->_image, VK_IMAGE_LAYOUT_GENERAL, 1,
+            vkCmdBlitImage(_recording.commands(bit(UnitTransfer)), source->_image, VK_IMAGE_LAYOUT_GENERAL, destination->_image, VK_IMAGE_LAYOUT_GENERAL, 1,
                            &region, VK_FILTER_NEAREST);
         }
         return;
     }
-    vkCmdCopyImage(_recording.commands(), source->_image, VK_IMAGE_LAYOUT_GENERAL, destination->_image, VK_IMAGE_LAYOUT_GENERAL,
+    vkCmdCopyImage(_recording.commands(bit(UnitTransfer)), source->_image, VK_IMAGE_LAYOUT_GENERAL, destination->_image, VK_IMAGE_LAYOUT_GENERAL,
                    uint32_t(regions.size()), regions.data());
 }
 bool Transfers::copy(const Place &source, const Place &destination, MTLSize size) {
@@ -221,7 +221,7 @@ void Transfers::generateMipmaps(AdrenoTexture *texture) {
             [texture layersOfLevel:level slice:0 count:slices],
             {{0, 0, 0}, {int32_t(to.width), int32_t(to.height), int32_t(to.depth)}},
         };
-        vkCmdBlitImage(_recording.commands(), texture->_image, VK_IMAGE_LAYOUT_GENERAL, texture->_image, VK_IMAGE_LAYOUT_GENERAL, 1, &region,
+        vkCmdBlitImage(_recording.commands(bit(UnitTransfer)), texture->_image, VK_IMAGE_LAYOUT_GENERAL, texture->_image, VK_IMAGE_LAYOUT_GENERAL, 1, &region,
                        VK_FILTER_LINEAR);
     }
 }

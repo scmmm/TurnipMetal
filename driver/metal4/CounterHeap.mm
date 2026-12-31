@@ -32,7 +32,7 @@ constexpr NSUInteger entryBytes = sizeof(MTL4TimestampHeapEntry);
 - (void)resolve:(NSRange)range to:(uint64_t)address in:(Recording &)recording {
     if (!range.length) return;
     recording.upkeep.retain(_entries);
-    adreno::waitForTimestamps(recording.commands());
+    adreno::waitForTimestamps(recording.commands(0));
     recording.hazards.wait(bit(UnitTransfer), bit(UnitCompute));       // for caches without older entries
     for (NSUInteger done = 0; done < range.length;) {
         const uint32_t count = uint32_t(std::min<NSUInteger>(range.length - done, adreno::mostStepThreads));

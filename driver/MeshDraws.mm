@@ -107,14 +107,15 @@ void run(Recording &recording, const MeshDraw &draw, bool meshes) {
     static_assert(!shader::recordAddressOffset(shader::Stage::Mesh) && shader::meshDrawOffset == sizeof *constants);
     adreno::Dispatch dispatch = function.dispatch;
     if (isCounted(draw, meshes)) dispatch.indirect = gridOf(draw, meshes);
-    VkCommandBuffer commands = recording.commands();
+    VkCommandBuffer commands = recording.commands(Units(bit(UnitCompute) | (isCounted(draw, meshes) ? bit(UnitCommand) : 0)));
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, function.pipeline);
     vkCmdPushConstants(commands, recording.device->_gpu->layout, VK_SHADER_STAGE_ALL, 0, sizeof constants, constants);
     adreno::dispatch(commands, dispatch);
 }
 
 void runTogether(Recording &recording, std::span<const MeshDraw> draws) {
-    VkCommandBuffer commands = recording.commands();
+    const Units active = Units(bit(UnitCompute) | (std::ranges::any_of(draws, isInMemory) ? bit(UnitTransfer) : 0));
+    VkCommandBuffer commands = recording.commands(active);
     const auto wait = [&](Units from, Units to) {
         Barrier barrier;
         barrier.add(from, to);
@@ -163,7 +164,7 @@ void runMeshes(Recording &recording, std::span<const MeshDraw> draws) {
     }
     Barrier drawn;                                     // and what else they wrote is there for the fragments
     drawn.add(bit(UnitCompute), bit(UnitCommand) | bit(UnitVertex) | bit(UnitFragment));
-    record(recording.commands(), drawn);
+    record(recording.commands(bit(UnitCompute)), drawn);
 }
 
 // ---- encoding

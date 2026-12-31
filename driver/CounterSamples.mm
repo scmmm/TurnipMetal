@@ -86,6 +86,6 @@ void PassSamples::add(Recording &recording, std::vector<Sample> &samples, id<MTL
 void PassSamples::write(Recording &recording, const std::vector<Sample> &samples) {
     for (const Sample &sample : samples) {
         recording.upkeep.retain(sample.heap->_entries);
-        adreno::writeTimestamp(recording.commands(), [sample.heap addressOf:sample.index], true);
+        adreno::writeTimestamp(recording.commands(bit(UnitTransfer)), [sample.heap addressOf:sample.index], true);
     }
 }
