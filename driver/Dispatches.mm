@@ -14,7 +14,6 @@ void Dispatches::setPipeline(AdrenoComputePipeline *pipeline) {
     _fitting = nil;
     _pipelineChanged = true;
     _cache.invalidateFitting();
-    _arguments.rewrite();
 }
 void Dispatches::setBuffer(AdrenoBuffer *buffer, NSUInteger offset, NSUInteger index) {
     _recording.upkeep.retain(buffer);
@@ -96,7 +95,9 @@ bool Dispatches::placeImageblock(AdrenoComputePipeline *pipeline, const uint32_t
 void Dispatches::dispatch(const adreno::Dispatch &asked, AdrenoMemory *indirect) {
     if (!_pipeline) return _recording.fail(@"a dispatch without a compute pipeline");
     if (_pipelineChanged || !_coded || _arguments.codedChanged()) {
-        AdrenoComputePipeline *coded = [_pipeline pipelineForCodedTextures:_arguments->coded(_pipeline->_kernel.arguments) in:_recording];
+        const uint64_t codedMask = _arguments->coded(_pipeline->_kernel.arguments);
+        AdrenoComputePipeline *coded =
+            codedMask == _pipeline->_kernel.arguments.codedTextures ? _pipeline : [_pipeline pipelineForCodedTextures:codedMask in:_recording];
         if (!coded) return;
         if (coded != _coded) {
             _coded = coded;
@@ -108,7 +109,9 @@ void Dispatches::dispatch(const adreno::Dispatch &asked, AdrenoMemory *indirect)
     }
     const uint32_t (&size)[3] = asked.threadsPerThreadgroup;
     if (!_fitting || !_cache.threadgroupMatches(size)) {
-        _fitting = [_coded pipelineForThreadgroup:MTLSizeMake(size[0], size[1], size[2]) in:_recording];
+        const uint64_t threads = uint64_t(size[0]) * size[1] * size[2];
+        _fitting = threads && threads <= _coded->_fitting ? _coded
+                                                          : [_coded pipelineForThreadgroup:MTLSizeMake(size[0], size[1], size[2]) in:_recording];
         if (!_fitting) return;
         _cache.setFitting(size);
     }
@@ -119,15 +122,16 @@ void Dispatches::dispatch(const adreno::Dispatch &asked, AdrenoMemory *indirect)
     VkCommandBuffer commands = _recording.commands(Units(bit(UnitCompute) | (asked.indirect ? bit(UnitCommand) : 0)));
 
     const bool pipelineChanged = fitting != _bound;
+    const bool stepsChanged = _steps != _recording.steps;
+    const bool kernelInterfaceChanged =
+        stepsChanged || !_writtenKernel || (_writtenKernel != &fitting->_kernel && !sameStageInterface(*_writtenKernel, fitting->_kernel));
     const bool memoryChanged = _arguments.memoryChanged();
-    if (pipelineChanged || memoryChanged) refreshCopies(used);
-    if (pipelineChanged || _steps != _recording.steps) {
-        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, fitting->_pipeline);
-        _arguments.rewrite();
-    }
+    if (kernelInterfaceChanged || memoryChanged) refreshCopies(used);
+    if (pipelineChanged || stepsChanged) vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, fitting->_pipeline);
+    if (kernelInterfaceChanged) _arguments.rewrite();
     _bound = fitting;
     _steps = _recording.steps;
-    order(used, asked.indirect, indirect, pipelineChanged);
+    order(used, asked.indirect, indirect, kernelInterfaceChanged);
     _cache.markOrdered(_recording.hazards.scope(), _indirectVersion);
     if (memoryChanged) _arguments.memorySynced();
     _recording.recordBarrier();
@@ -144,8 +148,9 @@ void Dispatches::dispatch(const adreno::Dispatch &asked, AdrenoMemory *indirect)
         if (hasImageblock) places[shader::imageblockMemory] = shader::imageblockPlace(places[shader::imageblockMemory], _imageblock[0], _imageblock[1]);
         const uint64_t written = _arguments->write(_recording.upkeep, _bound->_kernel, {.grid = &_grid, .threadgroup = places});
         if (copiesRegion) copyRegion(written + used.gridOffset() + offsetof(shader::Grid, region));
-        push(shader::recordAddressOffset(shader::Stage::Compute), written);
+        if (written) push(shader::recordAddressOffset(shader::Stage::Compute), written);
         _arguments.written();
+        _writtenKernel = &_bound->_kernel;
     }
     adreno::dispatch(commands, dispatch);
 }
@@ -178,6 +183,7 @@ void Dispatches::bindForCommands(const StageInterface &kernel, bool inheritsPipe
     if (inheritsPipeline) push(shader::recordAddressOffset(shader::Stage::Compute), _arguments->write(_recording.upkeep, kernel, {}));
     push(shader::bufferTableOffset(shader::Stage::Compute), _arguments->writeBuffers(_recording.upkeep, kernel.arguments));
     _bound = nil;                                      // the push constants are not a dispatch's either
+    _writtenKernel = nullptr;
     _cache.resetOrder();
 }
 

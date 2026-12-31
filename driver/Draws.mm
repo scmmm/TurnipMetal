@@ -26,7 +26,8 @@ static_assert(MTLPrimitiveTypePoint == 0 && MTLPrimitiveTypeTriangleStrip == 4);
 const Draws::Topology Draws::patches = {VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, false};
 
 Draws::Draws(Recording &recording, RenderPass &pass, PassPart &part, Upkeep &upkeep)
-    : upkeep(upkeep), _recording(recording), _pass(pass), _part(part) {
+    : upkeep(upkeep), _recording(recording), _pass(pass), _part(part), _passRated(pass.rates() != nil),
+      _passTenBitColors(pass.tenBitColors()) {
     _commands = _part.commands = pass.beginPart(recording.device->_gpu);
     upkeep.retain(_commands);
     const MTLViewport whole = {0, 0, double(pass.width()), double(pass.height()), 0, 1};
@@ -192,10 +193,15 @@ void Draws::setControlPointIndices(uint64_t address) {
 }
 
 void Draws::setTable(const StageArguments &table, MTLRenderStages stages) {
-    if (stages & MTLRenderStageVertex) _vertex.set(table);
-    if (stages & MTLRenderStageFragment) {
+    if ((stages & MTLRenderStageVertex) && !_vertex.is(table)) {
+        _vertex.set(table);
+        _writtenVertex = nullptr;
+        _boundVertexBuffers = nullptr;
+    }
+    if ((stages & MTLRenderStageFragment) && !_fragment.is(table)) {
         _fragment.set(table);
         _fitting = nil;
+        _writtenFragment = nullptr;
     }
     if (stages & MTLRenderStageObject) meshStages().object.bound.set(table);
     if (stages & MTLRenderStageMesh) meshStages().mesh.bound.set(table);
@@ -281,7 +287,8 @@ void Draws::writeArguments(BoundArguments &bound, const StageInterface &function
         bound->forEachCopy(arguments, [&](AdrenoTexture *__unsafe_unretained texture, bool written) { _part.copies.add(texture, written); });
         bound.memorySynced();
     }
-    push(shader::recordAddressOffset(stage), bound->write(upkeep, function, {.threadgroup = _tileMemory, .draw = draw}));
+    if (const uint64_t record = bound->write(upkeep, function, {.threadgroup = _tileMemory, .draw = draw}))
+        push(shader::recordAddressOffset(stage), record);
     bound.written();
     if (!arguments.buffersApart) return;
     push(shader::bufferTableOffset(stage), bound->writeBuffers(upkeep, arguments));
@@ -353,7 +360,7 @@ void Draws::placeColors(const EachColor &placed) {
 
 // Those of the pipeline's colours whose attachments have ten bits.
 uint8_t Draws::tenBitColors() const {
-    const uint8_t attachments = _pass.tenBitColors();
+    const uint8_t attachments = _passTenBitColors;
     if (!_pipeline->_mapsColors || !attachments) return attachments;
     uint8_t colors = 0;
     for (uint32_t color = 0; color < 8; color++)
@@ -370,9 +377,13 @@ bool Draws::prepare(const Topology &topology, bool meshed) {
     const bool needPipeline = _pipelineChanged || _colorMapChanged || !_fitting || _fragment.codedChanged();
     if (needPipeline) {
         // The fragment function is compiled for the textures that hold codes.
-        AdrenoRenderPipeline *fitting = [_pipeline pipelineForCodedTextures:_fragment->coded(_pipeline->_fragment.arguments) in:_recording];
+        const uint64_t coded = _fragment->coded(_pipeline->_fragment.arguments);
+        AdrenoRenderPipeline *fitting =
+            coded == _pipeline->_fragment.arguments.codedTextures ? _pipeline : [_pipeline pipelineForCodedTextures:coded in:_recording];
         if (!fitting) return false;
-        const VkPipeline wanted = [fitting pipelineForRates:_pass.rates() != nil tenBitColors:tenBitColors()];
+        const bool rated = _passRated && !fitting->_ordered;
+        const uint8_t tenBit = _passTenBitColors ? tenBitColors() : 0;
+        const VkPipeline wanted = !rated && !tenBit ? fitting->_pipeline : [fitting pipelineForRates:_passRated tenBitColors:tenBit];
         if (!wanted) {
             _recording.failWithoutMemoryFor(@"a pipeline");
             return false;
@@ -385,43 +396,58 @@ bool Draws::prepare(const Topology &topology, bool meshed) {
         _fragment.codedSynced();
     }
     if (needPipeline || _fragment.changed()) {
-        shader::PassArguments pass = {};
-        if (_fitting->_fragment.arguments.readsPositions) pass.positions = _pass.samplePositions(_recording.device);
-        if (_fitting->_fragment.arguments.readsTiles && !(pass.tiles = tiles())) return false;
-        writeArguments(_fragment, _fitting->_fragment, shader::Stage::Fragment, &pass, needPipeline);
+        const bool fragmentInterfaceChanged =
+            _fitting->_ordered || _fitting->_fragment.arguments.readsTiles || !_writtenFragment ||
+            (_writtenFragment != &_fitting->_fragment && !sameStageInterface(*_writtenFragment, _fitting->_fragment));
+        if (fragmentInterfaceChanged || _fragment.changed()) {
+            shader::PassArguments pass = {};
+            if (_fitting->_fragment.arguments.readsPositions) pass.positions = _pass.samplePositions(_recording.device);
+            if (_fitting->_fragment.arguments.readsTiles && !(pass.tiles = tiles())) return false;
+            writeArguments(_fragment, _fitting->_fragment, shader::Stage::Fragment, &pass, fragmentInterfaceChanged);
+            _writtenFragment = &_fitting->_fragment;
+        }
     }
     if (!meshed && (_pipelineChanged || _vertex.changed())) {
-        if (_vertex->coded(_pipeline->_vertex.arguments)) {
-            _recording.fail(@"a texture of video or an extended range in a vertex function");
-            return false;
-        }
-        const bool tessellated = _pipeline->_tessellation.vertices != 0;
-        shader::TessellationFactors factors = _factors;
-        if (tessellated) {
-            const MTLTessellationFactorStepFunction step = _pipeline->_factorStep;
-            const bool perPatch = step == MTLTessellationFactorStepFunctionPerPatch || step == MTLTessellationFactorStepFunctionPerPatchAndPerInstance;
-            const bool perInstance = step == MTLTessellationFactorStepFunctionPerInstance || step == MTLTessellationFactorStepFunctionPerPatchAndPerInstance;
-            const uint32_t bytes = _pipeline->_tessellation.vertices == 3 ? sizeof(MTLTriangleTessellationFactorsHalf) : sizeof(MTLQuadTessellationFactorsHalf);
-            factors.patchStride = perPatch ? bytes : 0;
-            if (!perInstance) factors.instanceStride = 0;
-            if (!_pipeline->_scalesFactors) factors.scale = 1;
-            factors.most = _pipeline->_mostFactor;
-            if (_pipeline->_takesCommands) {
-                push(shader::patchOffset, shader::PatchConstants{factors.address, factors.controlPointIndices, factors.instanceStride, 0});
-                _viewsChanged = true;                  // patchOffset aliases viewsOffset
-                factors.instanceStride = perInstance ? ~0u : 0;
-            }
-            if (_factorMemory) use(_factorMemory, bit(UnitVertex), false);
-        }
         const VertexBuffers &vertexBuffers = _pipeline->_vertexBuffers;
         if (vertexBuffers.used) {
+            const bool vbLayoutChanged =
+                !_boundVertexBuffers || (_boundVertexBuffers != &vertexBuffers && !sameVertexBuffers(*_boundVertexBuffers, vertexBuffers));
             const uint32_t sourceMask = vertexBufferSourceMask(vertexBuffers.used, vertexBuffers.shifted, vertexBuffers.sources);
-            if (_pipelineChanged || _vertex.buffersChanged(sourceMask)) {
+            if (vbLayoutChanged || _vertex.buffersChanged(sourceMask)) {
                 bindVertexBuffers(vertexBuffers);
                 _vertex.buffersBound(sourceMask);
+                _boundVertexBuffers = &vertexBuffers;
             }
         }
-        writeArguments(_vertex, _pipeline->_vertex, shader::Stage::Vertex, tessellated ? &factors : nullptr, _pipelineChanged);
+        const bool tessellated = _pipeline->_tessellation.vertices != 0;
+        const bool vertexInterfaceChanged =
+            tessellated || !_writtenVertex ||
+            (_writtenVertex != &_pipeline->_vertex && !sameStageInterface(*_writtenVertex, _pipeline->_vertex));
+        if (vertexInterfaceChanged || _vertex.changed()) {
+            if (_vertex->coded(_pipeline->_vertex.arguments)) {
+                _recording.fail(@"a texture of video or an extended range in a vertex function");
+                return false;
+            }
+            shader::TessellationFactors factors = _factors;
+            if (tessellated) {
+                const MTLTessellationFactorStepFunction step = _pipeline->_factorStep;
+                const bool perPatch = step == MTLTessellationFactorStepFunctionPerPatch || step == MTLTessellationFactorStepFunctionPerPatchAndPerInstance;
+                const bool perInstance = step == MTLTessellationFactorStepFunctionPerInstance || step == MTLTessellationFactorStepFunctionPerPatchAndPerInstance;
+                const uint32_t bytes = _pipeline->_tessellation.vertices == 3 ? sizeof(MTLTriangleTessellationFactorsHalf) : sizeof(MTLQuadTessellationFactorsHalf);
+                factors.patchStride = perPatch ? bytes : 0;
+                if (!perInstance) factors.instanceStride = 0;
+                if (!_pipeline->_scalesFactors) factors.scale = 1;
+                factors.most = _pipeline->_mostFactor;
+                if (_pipeline->_takesCommands) {
+                    push(shader::patchOffset, shader::PatchConstants{factors.address, factors.controlPointIndices, factors.instanceStride, 0});
+                    _viewsChanged = true;                  // patchOffset aliases viewsOffset
+                    factors.instanceStride = perInstance ? ~0u : 0;
+                }
+                if (_factorMemory) use(_factorMemory, bit(UnitVertex), false);
+            }
+            writeArguments(_vertex, _pipeline->_vertex, shader::Stage::Vertex, tessellated ? &factors : nullptr, vertexInterfaceChanged);
+            _writtenVertex = tessellated ? nullptr : &_pipeline->_vertex;
+        }
     }
     if (_pipeline->_amplifies && std::exchange(_viewsChanged, false))
         vkCmdPushConstants(_commands, _recording.device->_gpu->layout, VK_SHADER_STAGE_ALL, shader::viewsOffset, sizeof _views, &_views);
@@ -523,6 +549,7 @@ void Draws::dispatchThreadsPerTile(MTLSize threads) {
         _bound = VK_NULL_HANDLE;
     }
     _vertex.rewrite();                                 // whose record had its address there
+    _writtenVertex = nullptr;
     _part.usedColors |= _pipeline->_usedColors;
     _part.drawn = {{0, 0}, {_pass.width(), _pass.height()}};
     _part.draws = true;
@@ -549,6 +576,9 @@ void Draws::expectPipelines(AdrenoIndirectCommands *commands) {
     // The next draw starts anew.
     _bound = VK_NULL_HANDLE;
     _fitting = nil;
+    _writtenVertex = nullptr;
+    _writtenFragment = nullptr;
+    _boundVertexBuffers = nullptr;
     _indicesValid = false;
     _vertex.reset();
     _fragment.reset();

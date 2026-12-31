@@ -707,7 +707,6 @@ REFUSED_OBJECT(newFragmentShaderDebugInfo)
 @implementation AdrenoComputePipeline {
     LoadedStage _stage;
     NSUInteger _executionWidth;
-    NSUInteger _fitting;                               // the threads this code has registers for
     VkPipeline _commandPipeline;                       // the function as commands run it
     adreno::Allocation _chosen;                        // with _forCommands
     PipelineVariants<AdrenoComputePipeline *> _coded, _wide, _commanded;

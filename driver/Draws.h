@@ -99,8 +99,13 @@ private:
     PassPart &_part;
     VkCommandBuffer _commands;
 
+    const bool _passRated;
+    const uint8_t _passTenBitColors;
     AdrenoRenderPipeline *__unsafe_unretained _Nullable _pipeline = nil;
     AdrenoRenderPipeline *__unsafe_unretained _Nullable _fitting = nil;
+    const StageInterface *_Nullable _writtenVertex = nullptr;
+    const StageInterface *_Nullable _writtenFragment = nullptr;
+    const VertexBuffers *_Nullable _boundVertexBuffers = nullptr;
     bool _pipelineChanged = false, _colorMapChanged = false;
     VkPipeline _bound = VK_NULL_HANDLE;
     VkPrimitiveTopology _topology = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;

@@ -225,6 +225,7 @@ void Draws::drawMeshes(const adreno::Dispatch &first, uint64_t threadgroups, MTL
     draw.waits = std::exchange(_meshesWait, false);
     vkCmdPushConstants(_commands, _recording.device->_gpu->layout, VK_SHADER_STAGE_ALL, shader::recordAddressOffset(shader::Stage::Vertex),
                        sizeof draw.memory.address, &draw.memory.address);
+    _writtenVertex = nullptr;
     adreno::drawAt(_commands, draw.memory.address + offsetof(shader::MeshDraw, jump));
     _part.readsArguments |= first.indirect != 0;
     _part.meshes.push_back(draw);

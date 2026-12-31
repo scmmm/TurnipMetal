@@ -140,9 +140,10 @@ public:
     }
     // Calls VISIT(texture, written) for the function's textures that are copies, see AdrenoTexture.
     template <typename Visit> void forEachCopy(const shader::Arguments &arguments, Visit visit) const {
-        forEachTexture(arguments, [&](AdrenoTexture *__unsafe_unretained texture, bool written) {
-            if (texture->_copied) visit(texture, written);
-        });
+        for (int half = 0; half < 2; half++)
+            forEachBit(_copied.matching(unsigned(half), arguments.textures[half]), [&](unsigned i) {
+                visit(_textures[64 * half + i].texture, arguments.writtenTextures[half] >> i & 1);
+            });
     }
 
 private:
@@ -165,6 +166,7 @@ private:
         const bool memoryChanged = _textures[index].texture != next.texture;
         const uint64_t previousCoded = _coded;
         _textures[index] = next;
+        _copied.set(unsigned(index), next.texture && next.texture->_copied);
         if (index < 64) {
             const uint64_t bit = uint64_t(1) << index;
             _coded = next.texture && next.texture->_codes ? _coded | bit : _coded & ~bit;
@@ -183,6 +185,7 @@ private:
     BoundTexture _textures[128] = {};
     uint32_t _samplers[16] = {};
     uint64_t _coded = 0;
+    CopiedTextureMask _copied;
     StageVersions _versions;
 };
 
@@ -190,7 +193,9 @@ private:
 class BoundArguments {
 public:
     explicit BoundArguments(const StageArguments &table) : _table(&table) {}
+    bool is(const StageArguments &table) const { return _table == &table; }
     void set(const StageArguments &table) {
+        if (_table == &table) return;
         _table = &table;
         _versions.reset();
     }

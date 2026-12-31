@@ -21,9 +21,11 @@ public:
     void setStageInRegion(uint64_t address, AdrenoMemory *_Nullable memory);        // which a dispatch reads when the GPU gets to it
     StageArguments arguments;                          // that Metal 3 sets one by one, until a table is set
     void setTable(const StageArguments &table) {
+        if (_arguments.is(table)) return;
         _arguments.set(table);
         _coded = nil;
         _fitting = nil;
+        _writtenKernel = nullptr;
         _cache.invalidateFitting();
     }
 
@@ -57,6 +59,7 @@ private:
     AdrenoComputePipeline *__unsafe_unretained _Nullable _coded = nil;  // the pipeline for the coded textures of the last dispatch
     AdrenoComputePipeline *__unsafe_unretained _Nullable _fitting = nil;          // and for its threadgroup size
     AdrenoComputePipeline *__unsafe_unretained _Nullable _bound = nil;  // currently bound in the command buffer
+    const StageInterface *_Nullable _writtenKernel = nullptr;
     bool _pipelineChanged = false;
     DispatchCache _cache;
     uint32_t _steps = 0;                               // of the recording, when it was bound

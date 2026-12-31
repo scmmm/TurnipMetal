@@ -227,6 +227,53 @@ void testDispatchCacheAndConcurrentOrder() {
     CHECK(cache.needsIndirectOrder(false, 2, 2));
 }
 
+void testCopiedTextureMask() {
+    CopiedTextureMask mask;
+    CHECK(mask.matching(0, ~0ull) == 0);
+    CHECK(mask.matching(1, ~0ull) == 0);
+
+    // Regular textures never set bits; copied textures set their exact half and bit.
+    mask.set(3, false);
+    mask.set(5, true);
+    mask.set(70, true);
+    mask.set(128, true);                               // out of range ignored safely
+    CHECK(mask.matching(0, (1ull << 3) | (1ull << 5)) == (1ull << 5));
+    CHECK(mask.matching(0, 1ull << 3) == 0);
+    CHECK(mask.matching(1, 1ull << 6) == (1ull << 6));
+    CHECK(mask.matching(1, 1ull << 7) == 0);
+
+    // Rebinding a copied slot to a non-copied texture clears the bit.
+    mask.set(5, false);
+    mask.set(70, false);
+    CHECK(mask.matching(0, ~0ull) == 0);
+    CHECK(mask.matching(1, ~0ull) == 0);
+}
+
+void testSameVertexBufferLayout() {
+    uint32_t stridesA[32] = {}, stridesB[32] = {};
+    uint64_t offsetsA[32] = {}, offsetsB[32] = {};
+    uint8_t sourcesA[32] = {}, sourcesB[32] = {};
+
+    stridesA[0] = stridesB[0] = 16;
+    stridesA[1] = 24;
+    stridesB[1] = 32;                                  // differs on dynamic or unused slot
+    // Dynamic stride slot ignores static stride array; unused slots are ignored too.
+    CHECK(sameVertexBufferLayout(0b11u, 0b10u, false, stridesA, offsetsA, sourcesA, 0b11u, 0b10u, false, stridesB, offsetsB, sourcesB));
+    CHECK(!sameVertexBufferLayout(0b11u, 0b00u, false, stridesA, offsetsA, sourcesA, 0b11u, 0b00u, false, stridesB, offsetsB, sourcesB));
+    CHECK(!sameVertexBufferLayout(0b01u, 0u, false, stridesA, offsetsA, sourcesA, 0b11u, 0u, false, stridesB, offsetsB, sourcesB));
+    CHECK(!sameVertexBufferLayout(0b01u, 0u, false, stridesA, offsetsA, sourcesA, 0b01u, 0u, true, stridesB, offsetsB, sourcesB));
+
+    // Shifted layouts compare offsets and sources for used bindings.
+    offsetsA[0] = offsetsB[0] = 4096;
+    sourcesA[0] = sourcesB[0] = 2;
+    CHECK(sameVertexBufferLayout(0b01u, 0u, true, stridesA, offsetsA, sourcesA, 0b01u, 0u, true, stridesB, offsetsB, sourcesB));
+    offsetsB[0] = 8192;
+    CHECK(!sameVertexBufferLayout(0b01u, 0u, true, stridesA, offsetsA, sourcesA, 0b01u, 0u, true, stridesB, offsetsB, sourcesB));
+    offsetsB[0] = 4096;
+    sourcesB[0] = 3;
+    CHECK(!sameVertexBufferLayout(0b01u, 0u, true, stridesA, offsetsA, sourcesA, 0b01u, 0u, true, stridesB, offsetsB, sourcesB));
+}
+
 int main() {
     testInitialStateAndReset();
     testOffsetAndSamplerSkipMemoryCodedAndVertexBind();
@@ -235,6 +282,8 @@ int main() {
     testSharedMetal4TableMultipleEncoders();
     testShiftedVertexBufferSourceMask();
     testDispatchCacheAndConcurrentOrder();
+    testCopiedTextureMask();
+    testSameVertexBufferLayout();
     if (failures) return 1;
     std::puts("stage-versions: ok");
     return 0;

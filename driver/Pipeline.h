@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #pragma once
 #import "Compiler.h"
+#include "StageVersions.h"
 
 #include <atomic>
 #include <vector>
@@ -15,6 +16,22 @@ struct StageInterface {
     uint32_t constantSamplers[16];                     // heap slots
 };
 
+inline bool sameStageInterface(const StageInterface &a, const StageInterface &b) {
+    const shader::Arguments &x = a.arguments, &y = b.arguments;
+    if (x.buffers != y.buffers || x.writtenBuffers != y.writtenBuffers || x.textures[0] != y.textures[0] ||
+        x.textures[1] != y.textures[1] || x.writtenTextures[0] != y.writtenTextures[0] ||
+        x.writtenTextures[1] != y.writtenTextures[1] || x.samplers != y.samplers ||
+        x.threadgroupBuffers != y.threadgroupBuffers || x.readsGrid != y.readsGrid ||
+        x.readsPositions != y.readsPositions || x.readsTiles != y.readsTiles || x.tessellated != y.tessellated ||
+        x.codedTextures != y.codedTextures || x.strides != y.strides || x.buffersApart != y.buffersApart)
+        return false;
+    for (uint32_t mask = x.samplers >> 16; mask; mask &= mask - 1) {
+        const unsigned i = unsigned(std::countr_zero(mask));
+        if (a.constantSamplers[i] != b.constantSamplers[i]) return false;
+    }
+    return true;
+}
+
 struct VertexBuffers {
     uint32_t used;                                     // the Vulkan bindings the hardware fetches attributes from
     uint32_t dynamicStrides;                           // those whose stride comes with the buffer
@@ -23,6 +40,11 @@ struct VertexBuffers {
     uint8_t sources[32];                               // Metal buffer index for each Vulkan binding
     bool shifted;                                      // any binding shifts its buffer or uses a slot other than its Metal index
 };
+
+inline bool sameVertexBuffers(const VertexBuffers &a, const VertexBuffers &b) {
+    return sameVertexBufferLayout(a.used, a.dynamicStrides, a.shifted, a.strides, a.offsets, a.sources, b.used, b.dynamicStrides,
+                                  b.shifted, b.strides, b.offsets, b.sources);
+}
 
 // An object or mesh function, which runs as a compute function, see shader::MeshDraw; and a tile function, which is one.
 struct KernelFunction {
@@ -95,6 +117,7 @@ uint32_t disputedStrides(AdrenoDevice *device);
     VkPipeline _pipeline;
     StageInterface _kernel;
     MTLSize _requiredThreads;                          // zero: whatever a dispatch asks for
+    NSUInteger _fitting;                               // the threads this code has registers for
     uint32_t _threadgroupBytes;                        // that the function declares itself
     uint32_t _imageblockBytes;                         // of a pixel
     const shader::KernelPipeline *_Nullable _forCommands;               // how those of indirect command buffers bind it, if they may

@@ -114,3 +114,30 @@ struct DispatchCache {
     }
     void resetOrder() { orderedScope = 0; }
 };
+
+// Bitmask of bound texture slots holding linear-backed copies so forEachCopy skips scanning regular textures.
+struct CopiedTextureMask {
+    uint64_t bits[2] = {};
+
+    void set(unsigned index, bool copied) {
+        if (index >= 128) return;
+        const uint64_t bit = uint64_t(1) << (index & 63);
+        const unsigned half = index >> 6;
+        bits[half] = copied ? bits[half] | bit : bits[half] & ~bit;
+    }
+    uint64_t matching(unsigned half, uint64_t used) const { return bits[half] & used; }
+};
+
+// Whether two graphics pipelines bind the exact same Vulkan vertex-buffer slots, shifts, and static strides.
+inline bool sameVertexBufferLayout(uint32_t usedA, uint32_t dynA, bool shiftedA, const uint32_t (&stridesA)[32],
+                                   const uint64_t (&offsetsA)[32], const uint8_t (&sourcesA)[32], uint32_t usedB, uint32_t dynB,
+                                   bool shiftedB, const uint32_t (&stridesB)[32], const uint64_t (&offsetsB)[32],
+                                   const uint8_t (&sourcesB)[32]) {
+    if (usedA != usedB || dynA != dynB || shiftedA != shiftedB) return false;
+    for (uint32_t mask = usedA; mask; mask &= mask - 1) {
+        const unsigned i = unsigned(std::countr_zero(mask));
+        if (!(dynA >> i & 1) && stridesA[i] != stridesB[i]) return false;
+        if (shiftedA && (offsetsA[i] != offsetsB[i] || sourcesA[i] != sourcesB[i])) return false;
+    }
+    return true;
+}
