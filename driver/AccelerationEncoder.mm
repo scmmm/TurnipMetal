@@ -73,7 +73,9 @@
 
 - (void)waitForFence:(id<MTLFence>)fence { _recording->waitForFence((AdrenoFence *)fence, buildUnits); }
 - (void)updateFence:(id<MTLFence>)fence { _recording->updateFence((AdrenoFence *)fence, buildUnits); }
-- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before { _recording->hazards.wait(everyUnit, buildUnits); }
+- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before {
+    _recording->hazards.wait(everyUnitOf(after), everyUnitOf(before));
+}
 - (void)insertSplit {}
 
 REFUSED(sampleCountersInBuffer:(id<MTLCounterSampleBuffer>)buffer atSampleIndex:(NSUInteger)index withBarrier:(BOOL)barrier)

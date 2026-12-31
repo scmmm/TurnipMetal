@@ -23,6 +23,7 @@ struct HostTransferQuery {
     bool optimizedContents;
     unsigned samples;
     bool formatSupportsHostTransfer;
+    bool formatSupportsUbwc = true;
     uint32_t width;
     uint32_t height;
     uint32_t depth;
@@ -36,7 +37,7 @@ inline bool useHostImageTransfer(const HostTransferQuery &query) {
     if (query.hasExplicitLayout || query.isCopied || !query.cpuAccessible || query.isSparse || query.isRenderTarget || query.samples != 1 ||
         !query.formatSupportsHostTransfer)
         return false;
-    if (!query.optimizedContents) return true;
+    if (!query.optimizedContents || !query.formatSupportsUbwc) return true;
     // Turnip disables UBWC on mipmapped 3D textures (fdl6_layout_image), so keeping host transfer loses no compression.
     if (query.depth > 1 && query.levels > 1) return true;
     if (query.width < minUbwcSide || query.height < minUbwcSide) return true;

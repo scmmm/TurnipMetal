@@ -71,7 +71,9 @@ constexpr Units blitUnits = bit(UnitTransfer) | bit(UnitCompute);         // whi
 
 - (void)waitForFence:(id<MTLFence>)fence { _recording->waitForFence((AdrenoFence *)fence, blitUnits); }
 - (void)updateFence:(id<MTLFence>)fence { _recording->updateFence((AdrenoFence *)fence, blitUnits); }
-- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before { _recording->hazards.wait(everyUnit, blitUnits); }
+- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before {
+    _recording->hazards.wait(everyUnitOf(after), everyUnitOf(before));
+}
 - (void)insertSplit {}
 
 // The CPU sees the GPU's writes once the command buffer is done.

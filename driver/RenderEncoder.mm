@@ -357,7 +357,9 @@ STAGE(Tile, tileStage().arguments)
 - (void)updateFence:(id<MTLFence>)fence afterStages:(MTLRenderStages)stages {
     _part->updates.push_back({(AdrenoFence *)fence, Units(unitsOf(stages) | bit(UnitAttachment))});
 }
-- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before { _part->before.add(everyUnit, everyUnit); }
+- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before {
+    _part->before.add(everyUnitOf(after), everyUnitOf(before));
+}
 
 - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {
     _draws->barrier(after, before, scope & MTLBarrierScopeRenderTargets);

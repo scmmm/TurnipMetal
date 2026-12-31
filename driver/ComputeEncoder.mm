@@ -181,7 +181,9 @@
 - (void)memoryBarrierWithResources:(const id<MTLResource> __unsafe_unretained [])resources count:(NSUInteger)count {
     _dispatches->wait(bit(UnitCompute), bit(UnitCompute));
 }
-- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before { _dispatches->wait(everyUnit); }
+- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before {
+    _dispatches->wait(everyUnitOf(after), everyUnitOf(before));
+}
 - (void)waitForFence:(id<MTLFence>)fence { _recording->waitForFence((AdrenoFence *)fence, bit(UnitCommand) | bit(UnitCompute)); }
 - (void)updateFence:(id<MTLFence>)fence { _recording->updateFence((AdrenoFence *)fence, bit(UnitCompute)); }
 - (void)insertSplit {}

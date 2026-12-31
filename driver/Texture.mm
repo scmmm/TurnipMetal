@@ -222,12 +222,15 @@ NSUInteger textureBufferBytes(MTLTextureDescriptor *descriptor) { return descrip
     };
     // An image for views of any format keeps its channels in another order than the display reads.
     const bool anyView = (_shape.usage & MTLTextureUsagePixelFormatView) && !_compressed;
-    std::vector<VkFormat> views = anyView ? format::views(_format) : std::vector{_format};
+    std::vector<VkFormat> views = anyView ? format::views(_format) : std::vector<VkFormat>{};
+    const bool expanded = !views.empty();
+    if (!expanded) views.push_back(_format);
     const MTLPixelFormat twin = format::twin(_shape.pixelFormat);
-    if (!anyView && twin != _shape.pixelFormat && !_tenBit) views.push_back(format::info(twin).format);
+    if (!expanded && twin != _shape.pixelFormat && !_tenBit) views.push_back(format::info(twin).format);
     // Atomic operations of 64 bits take such texels, but not compressed; Turnip knows them by this format.
-    if (_shape.pixelFormat == MTLPixelFormatRG32Uint && (_shape.usage & MTLTextureUsageShaderAtomic)) views.push_back(VK_FORMAT_R64_UINT);
-    const bool isMutable = anyView || views.size() > 1;
+    const bool atomic64 = _shape.pixelFormat == MTLPixelFormatRG32Uint && (_shape.usage & MTLTextureUsageShaderAtomic);
+    if (atomic64) views.push_back(VK_FORMAT_R64_UINT);
+    const bool isMutable = views.size() > 1;
     const VkImageFormatListCreateInfo list = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
         .pNext = layout ? &placed : nullptr,
@@ -249,6 +252,7 @@ NSUInteger textureBufferBytes(MTLTextureDescriptor *descriptor) { return descrip
         .optimizedContents = bool(_shape.optimizedContents),
         .samples = unsigned(_shape.samples),
         .formatSupportsHostTransfer = (_features & VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT) != 0,
+        .formatSupportsUbwc = formatInfo.blockWidth == 1 && _shape.pixelFormat != MTLPixelFormatRGB9E5Float && !atomic64,
         .width = uint32_t(_shape.width),
         .height = uint32_t(_shape.height),
         .depth = uint32_t(_shape.depth),

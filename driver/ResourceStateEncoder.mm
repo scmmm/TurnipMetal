@@ -135,7 +135,9 @@ void update(AdrenoTexture *texture, MTLSparseTextureMappingMode mode, MTLRegion 
 // Changes and copies of arguments are all there is to order.
 - (void)updateFence:(id<MTLFence>)fence { _recording->updateFence((AdrenoFence *)fence, bit(UnitTransfer)); }
 - (void)waitForFence:(id<MTLFence>)fence { _recording->waitForFence((AdrenoFence *)fence, bit(UnitTransfer)); }
-- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before { _recording->hazards.wait(everyUnit, bit(UnitTransfer)); }
+- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before {
+    _recording->hazards.wait(everyUnitOf(after), everyUnitOf(before));
+}
 - (void)insertSplit {}
 
 @end

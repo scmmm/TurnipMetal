@@ -25,6 +25,8 @@ struct Range {
     NSUInteger _size;
     os_unfair_lock _lock;
     std::map<const void *, Range> _live;               // the resources whose range nothing else may take
+    std::map<NSUInteger, NSUInteger> _freeGaps;        // offset -> length for non-overlapping automatic heaps
+    NSUInteger _usedBytes;
     MTLSparsePageSize _page;                           // of a sparse heap
     std::vector<uint32_t> _freeTiles;                  // of it, under the device's _sparseLock
 }
@@ -43,6 +45,7 @@ struct Range {
     if (!_memory) return nil;
     if (sparse)
         for (NSUInteger tile = _size / bytesOf(_page); tile--;) _freeTiles.push_back(uint32_t(tile));
+    else if (descriptor.type == MTLHeapTypeAutomatic && _size) _freeGaps[0] = _size;
     return self;
 }
 
@@ -66,8 +69,7 @@ struct Range {
 - (NSUInteger)usedSize {
     if (_page) return _size - self.freeTileBytes;
     os_unfair_lock_lock(&_lock);
-    NSUInteger used = 0;
-    for (const auto &[resource, range] : _live) used += range.bytes;
+    const NSUInteger used = _usedBytes;
     os_unfair_lock_unlock(&_lock);
     return used;
 }
@@ -89,12 +91,20 @@ struct Range {
 
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment {
     if (_page) return self.freeTileBytes;
+    const NSUInteger align = std::max<NSUInteger>(alignment, 1);
     os_unfair_lock_lock(&_lock);
     __block NSUInteger most = 0;
-    [self forEachGap:^(NSUInteger from, NSUInteger to, BOOL *stop) {
-        from = alignUp(from, std::max<NSUInteger>(alignment, 1));
-        if (to > from) most = std::max(most, to - from);
-    }];
+    if (self.type == MTLHeapTypeAutomatic) {
+        for (const auto &[start, length] : _freeGaps) {
+            const NSUInteger end = start + length, aligned = alignUp(start, align);
+            if (end > aligned) most = std::max(most, end - aligned);
+        }
+    } else {
+        [self forEachGap:^(NSUInteger from, NSUInteger to, BOOL *stop) {
+            from = alignUp(from, align);
+            if (to > from) most = std::max(most, to - from);
+        }];
+    }
     os_unfair_lock_unlock(&_lock);
     return most;
 }
@@ -102,18 +112,26 @@ struct Range {
 // Finds room for a resource of an automatic heap, or takes the place a placement heap's client chose.
 - (NSUInteger)place:(AdrenoResource *)resource size:(MTLSizeAndAlign)size at:(NSUInteger)offset {
     os_unfair_lock_lock(&_lock);
-    __block NSUInteger found = offset;
+    NSUInteger found = offset;
     if (offset == nowhere) {
-        [self forEachGap:^(NSUInteger from, NSUInteger to, BOOL *stop) {
-            from = alignUp(from, size.align);
-            if (from + size.size > to) return;
-            found = from;
-            *stop = YES;
-        }];
-    } else if (offset % size.align || offset + size.size > _size) {
+        for (auto it = _freeGaps.begin(); it != _freeGaps.end(); ++it) {
+            const NSUInteger start = it->first, end = start + it->second;
+            const NSUInteger aligned = alignUp(start, size.align);
+            if (aligned <= end && size.size <= end - aligned) {
+                found = aligned;
+                _freeGaps.erase(it);
+                if (aligned > start) _freeGaps[start] = aligned - start;
+                if (aligned + size.size < end) _freeGaps[aligned + size.size] = end - (aligned + size.size);
+                break;
+            }
+        }
+    } else if (offset % size.align || offset > _size || size.size > _size - offset) {
         found = nowhere;
     }
-    if (found != nowhere) _live[(__bridge const void *)resource] = {found, size.size};
+    if (found != nowhere) {
+        _live[(__bridge const void *)resource] = {found, size.size};
+        _usedBytes += size.size;
+    }
     os_unfair_lock_unlock(&_lock);
     if (found == nowhere) {
         logRefusal(@"a resource that the room in its heap is too small for");
@@ -191,7 +209,28 @@ struct Range {
 
 - (void)vacate:(AdrenoResource *)resource {
     os_unfair_lock_lock(&_lock);
-    _live.erase((__bridge const void *)resource);
+    if (auto it = _live.find((__bridge const void *)resource); it != _live.end()) {
+        const Range freed = it->second;
+        _live.erase(it);
+        _usedBytes -= freed.bytes;
+        if (self.type == MTLHeapTypeAutomatic && freed.bytes) {
+            NSUInteger start = freed.offset, length = freed.bytes;
+            auto next = _freeGaps.lower_bound(start);
+            if (next != _freeGaps.begin()) {
+                auto prev = std::prev(next);
+                if (prev->first + prev->second == start) {
+                    start = prev->first;
+                    length += prev->second;
+                    _freeGaps.erase(prev);
+                }
+            }
+            if (next != _freeGaps.end() && start + length == next->first) {
+                length += next->second;
+                _freeGaps.erase(next);
+            }
+            _freeGaps[start] = length;
+        }
+    }
     os_unfair_lock_unlock(&_lock);
 }
 

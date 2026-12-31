@@ -31,7 +31,9 @@
 - (void)setColorStoreAction:(MTLStoreAction)action atIndex:(NSUInteger)index { _pass.setStoreAction(action, unsigned(index)); }
 - (void)setDepthStoreAction:(MTLStoreAction)action { _pass.setDepthStoreAction(action); }
 - (void)setStencilStoreAction:(MTLStoreAction)action { _pass.setStencilStoreAction(action); }
-- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before { _owner->_recording->hazards.wait(everyUnit, everyUnit); }
+- (void)barrierAfterQueueStages:(MTLStages)after beforeStages:(MTLStages)before {
+    _owner->_recording->hazards.wait(everyUnitOf(after), everyUnitOf(before));
+}
 - (void)insertSplit {}
 - (BOOL)separateCommits { return NO; }
 - (void)setSeparateCommits:(BOOL)separate {}

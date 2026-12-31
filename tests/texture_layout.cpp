@@ -83,6 +83,13 @@ void testSizeGatedUbwc() {
         volSingle.levels = 1;
         CHECK(!useHostImageTransfer(volSingle));
     }
+
+    // Formats Turnip never UBWC-compresses (RGB9E5, 64-bit atomic RG32Uint, block-compressed) keep host transfer.
+    {
+        HostTransferQuery noUbwc = rgba8Texture(512, 512, true);
+        noUbwc.formatSupportsUbwc = false;
+        CHECK(useHostImageTransfer(noUbwc));
+    }
 }
 
 void testExclusions() {

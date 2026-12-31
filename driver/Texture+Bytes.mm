@@ -146,19 +146,27 @@ uint32_t tenBit(uint32_t texel) {
     const NSUInteger rows = (region.size.height + info.blockHeight - 1) / info.blockHeight, imageBytes = rowBytes * rows;
     AdrenoBuffer *staging = [_device takeStagingBuffer:imageBytes * region.size.depth];
     if (!staging) return;
+    const NSUInteger totalBytes = imageBytes * region.size.depth;
+    const bool contiguous = bytesPerRow == rowBytes && (region.size.depth == 1 || bytesPerImage == imageBytes);
     auto forEachRow = [&](auto &&move) {
         for (NSUInteger z = 0; z < region.size.depth; z++)
             for (NSUInteger y = 0; y < rows; y++)
                 move(static_cast<char *>(staging.contents) + z * imageBytes + y * rowBytes, bytes + z * bytesPerImage + y * bytesPerRow);
     };
-    if (toTexture) forEachRow([&](char *texel, const char *line) { memcpy(texel, line, rowBytes); });
+    if (toTexture) {
+        if (contiguous) memcpy(staging.contents, bytes, totalBytes);
+        else forEachRow([&](char *texel, const char *line) { memcpy(texel, line, rowBytes); });
+    }
     const VkBufferImageCopy part = {.imageSubresource = layers, .imageOffset = offset, .imageExtent = extent};
     const VkImage image = _image;
     const bool done = [_device run:[&](VkCommandBuffer commands) {
         if (toTexture) adreno::copy(commands, staging->_address, image, part);
         else adreno::copy(commands, image, staging->_address, part);
     } on:_memory];
-    if (!toTexture) forEachRow([&](const char *texel, char *line) { memcpy(line, texel, rowBytes); });
+    if (!toTexture) {
+        if (contiguous) memcpy(bytes, staging.contents, totalBytes);
+        else forEachRow([&](const char *texel, char *line) { memcpy(line, texel, rowBytes); });
+    }
     if (done) [_device giveStagingBuffer:staging];
 }
 
