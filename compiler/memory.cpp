@@ -648,9 +648,12 @@ void Translator::lowerMemory() {
         NIR_PASS(progress, shader, nir_opt_dead_cf);
         NIR_PASS(progress, shader, nir_opt_algebraic);
     } while (progress);
-    if (!tables.empty())
+    if (!tables.empty()) {
         NIR_PASS(_, shader, nir_shader_intrinsics_pass, [](nir_builder *b, nir_intrinsic_instr *i, void *self) { return static_cast<Translator *>(self)->readTable(b, i); },
                  nir_metadata_control_flow, this);
+        NIR_PASS(_, shader, nir_opt_copy_prop);
+        NIR_PASS(_, shader, nir_opt_algebraic);
+    }
     NIR_PASS(_, shader, nir_lower_memcpy);
     if (tablesAmongBuffers) {
         NIR_PASS(_, shader, nir_shader_intrinsics_pass, readBufferOrTable, nir_metadata_none, nullptr);

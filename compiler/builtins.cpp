@@ -424,14 +424,26 @@ mesa_scope memoryScope(uint64_t scope) {
     }
 }
 
+bool isMetalLanguage(const llvm::Module *module) {
+    if (!module) return false;
+    const auto *metadata = module->getNamedMetadata("air.language_version");
+    if (!metadata || !metadata->getNumOperands()) return false;
+    const auto *node = metadata->getOperand(0);
+    if (!node || !node->getNumOperands()) return false;
+    const auto *name = llvm::dyn_cast_or_null<llvm::MDString>(node->getOperand(0));
+    return name && name->getString() == "Metal";
+}
+
 // The operands are flags and scope, with the memory order between them since AIR 2.9; scope 4 is the simdgroup.
-// OpenCL hands on its own flags, with global and local memory the other way round: it gets all memories. Its functions take what they hand on
-// as arguments too, so what is not constant here counts as the widest.
+// OpenCL hands on its own flags, with global and local memory the other way round: it gets all memories unless flags are zero. Metal modules
+// identified by air.language_version keep their exact flags so mem_threadgroup does not flush global caches.
 Value barrier(const Call &c) {
     const bool ordered = c.count() == 3;
+    const auto flags = c.constant(0);
     const auto scope = c.constant(ordered ? 2 : 1);
     const bool simdgroup = c.name.starts_with("simdgroup") || (!ordered && scope == 4);
-    auto modes = memories(c, ordered ? c.constant(0).value_or(1 | 2 | 4) : 1 | 2 | 4);
+    const uint64_t mask = flags == 0 ? 0 : (ordered || isMetalLanguage(c.call.getModule()) ? flags.value_or(1 | 2 | 4) : 1 | 2 | 4);
+    auto modes = memories(c, mask);
     nir_barrier(c.b(), .execution_scope = simdgroup ? SCOPE_SUBGROUP : SCOPE_WORKGROUP, .memory_scope = modes ? memoryScope(scope.value_or(2)) : SCOPE_NONE,
                 .memory_semantics = modes ? NIR_MEMORY_ACQ_REL : nir_memory_semantics(0), .memory_modes = modes);
     return {};

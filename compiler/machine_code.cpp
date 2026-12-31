@@ -141,9 +141,18 @@ unsigned CodeGenerator::generate(std::vector<nir_shader *> shaders, const shader
     // can name. What does not fit goes to private memory, which is many times slower. So a function that leaves the limit open and does not
     // fit gets the registers it needs, and its limit is the threads that leaves room for. The driver compiles it again for a program that
     // dispatches more all the same.
+    const auto hasWorkgroupBarrier = [](nir_shader *s) {
+        nir_foreach_function_impl(impl, s) nir_foreach_block(block, impl) nir_foreach_instr(i, block) {
+            if (i->type != nir_instr_type_intrinsic) continue;
+            const auto *intr = nir_instr_as_intrinsic(i);
+            if (intr->intrinsic == nir_intrinsic_barrier && nir_intrinsic_execution_scope(intr) >= SCOPE_WORKGROUP) return true;
+        }
+        return false;
+    };
     const unsigned most = maxTotalThreads ? std::min(maxTotalThreads, shader::mostThreads) : shader::mostThreads;
     nir_shader *&compute = nir[MESA_SHADER_COMPUTE];
-    nir_shader *spare = compute && compute->info.workgroup_size_variable && !maxTotalThreads ? nir_shader_clone(nullptr, compute) : nullptr;
+    nir_shader *spare =
+        compute && compute->info.workgroup_size_variable && !maxTotalThreads && hasWorkgroupBarrier(compute) ? nir_shader_clone(nullptr, compute) : nullptr;
     const uint32_t pushConstantBytes = shader::pushConstantBytes(key.takesCommands || key.amplification > 1);
     Compiled best(compiler, nir, keys, pushConstantBytes, most);
     if (spare && (best.failed || best.spills())) {
