@@ -78,6 +78,14 @@ c++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-
 '''
 
 [[test]]
+name = "copy-uses"
+paths = ["driver/CopyUses.h", "driver/Texture.h", "driver/RenderPass.mm", "tests/copy_uses.cpp"]
+run = '''
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tests/copy_uses.cpp -o "$OUT/t"
+"$OUT/t"
+'''
+
+[[test]]
 name = "pipeline-variants"
 paths = ["driver/PipelineVariants.h", "tests/pipeline_variants.cpp"]
 run = '''

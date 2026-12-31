@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <vector>
+#include "CopyUses.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -75,33 +76,22 @@ NSUInteger textureBufferBytes(MTLTextureDescriptor *);  // of the buffer that a 
 - (void)writeBackIn:(Recording &)recording;
 @end
 
-// The copies that an encoder uses, and whether it writes them.
+// The copies that an encoder uses, and whether it reads or writes them.
 class Copies {
 public:
     // Whether TEXTURE is new here. A view has its texture's copy.
-    bool add(AdrenoTexture *texture, bool written) {
-        for (Use &one : _uses) {
-            if (one.texture->_image != texture->_image) continue;
-            one.written |= written;
-            return false;
-        }
-        _uses.push_back({texture, written});
-        return true;
+    bool add(AdrenoTexture *texture, bool written, bool read = true) {
+        return _uses.add(texture, texture->_image, written, read);
     }
     void refresh(Recording &recording) const {
-        for (const Use &one : _uses) [one.texture refreshIn:recording];
+        _uses.forEachRefresh([&](AdrenoTexture *texture) { [texture refreshIn:recording]; });
     }
     void writeBack(Recording &recording) const {
-        for (const Use &one : _uses)
-            if (one.written) [one.texture writeBackIn:recording];
+        _uses.forEachWriteBack([&](AdrenoTexture *texture) { [texture writeBackIn:recording]; });
     }
 
 private:
-    struct Use {
-        AdrenoTexture *texture;
-        bool written;
-    };
-    std::vector<Use> _uses;
+    CopyUses<AdrenoTexture *, VkImage> _uses;
 };
 
 @interface AdrenoTexture (Bytes)

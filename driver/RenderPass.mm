@@ -345,15 +345,26 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         drawn = join(drawn, part->drawn);
         usedColors |= part->usedColors;
         if (part->tiles.address) tiles.push_back(part->tiles.address);
-        part->copies.refresh(recording);
     }
     leaveOutUnused(usedColors);
+    const bool partial = onlyLoads();
     Copies targets;
-    forEachAttachment([&](const Attachment &one) {
-        if (one.texture && one.texture->_copied) targets.add(one.texture, stores(one.store));
-        if (one.resolveTexture && one.resolveTexture->_copied) targets.add(one.resolveTexture, resolves(one.store));
-    });
-    targets.refresh(recording);
+    if (matters || !partial) {
+        for (PassPart *part : parts) part->copies.refresh(recording);
+        forEachAttachment([&](const Attachment &one) {
+            if (one.texture && one.texture->_copied) {
+                const bool whole = _width == one.texture->_shape.width && _height == one.texture->_shape.height;
+                const bool store = stores(one.store);
+                targets.add(one.texture, store, attachmentNeedsCopyRefresh(one.load == MTLLoadActionLoad, store, whole));
+            }
+            if (one.resolveTexture && one.resolveTexture->_copied) {
+                const bool whole = _width == one.resolveTexture->_shape.width && _height == one.resolveTexture->_shape.height;
+                const bool resolve = resolves(one.store);
+                targets.add(one.resolveTexture, resolve, resolveNeedsCopyRefresh(resolve, whole));
+            }
+        });
+        targets.refresh(recording);
+    }
 
     hazards.beginScope();
     for (PassPart *part : parts) {
@@ -366,7 +377,6 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
                 hazards.access(memory, access.reads & bit(UnitVertex) ? bit(UnitCompute) : 0, access.writes & bit(UnitVertex) ? bit(UnitCompute) : 0);
         for (const PassPart::Query &query : part->queries) vkCmdResetQueryPool(commands, query.pool, query.index, 1);
     }
-    const bool partial = onlyLoads();
     if (matters || !partial) {
         bool found = true;
         forEachAttachment([&](const Attachment &one) { found &= !one.texture || [one.texture findMemory]; });
