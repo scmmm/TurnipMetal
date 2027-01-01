@@ -68,3 +68,4 @@
 0070-ir3-merge_regs-Do-not-go-through-a-whole-set-for-eac.patch
 0071-tu-bvh-Reduce-global-atomics-with-subgroup-ops-and-c.patch
 0072-tu-bvh-Pack-internal-and-leaf-node-writes-and-cache-.patch
+0073-tu-bvh-Use-HPLOC-for-default-refittable-and-instance.patch
