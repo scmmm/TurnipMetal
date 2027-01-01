@@ -84,3 +84,33 @@ private:
     uint32_t _boundBufferMask = 0;
     uint64_t _buffer[StageVersions::maxBuffers] = {};
 };
+
+// Tracks cached compute pipeline selection and concurrent-scope hazard registration across dispatches.
+struct DispatchCache {
+    uint32_t threads[3] = {};
+    uint32_t orderedScope = 0;
+    uint64_t orderedIndirect = 0;
+    bool hasFitting = false;
+
+    bool threadgroupMatches(const uint32_t (&asked)[3]) const {
+        return hasFitting && threads[0] == asked[0] && threads[1] == asked[1] && threads[2] == asked[2];
+    }
+    void setFitting(const uint32_t (&asked)[3]) {
+        threads[0] = asked[0];
+        threads[1] = asked[1];
+        threads[2] = asked[2];
+        hasFitting = true;
+    }
+    void invalidateFitting() { hasFitting = false; }
+    bool needsMemoryOrder(bool serial, bool pipelineChanged, bool memoryChanged, uint32_t currentScope) const {
+        return serial || pipelineChanged || memoryChanged || orderedScope != currentScope;
+    }
+    bool needsIndirectOrder(bool serial, uint64_t indirectVersion, uint32_t currentScope) const {
+        return serial || orderedIndirect != indirectVersion || orderedScope != currentScope;
+    }
+    void markOrdered(uint32_t currentScope, uint64_t indirectVersion) {
+        orderedScope = currentScope;
+        orderedIndirect = indirectVersion;
+    }
+    void resetOrder() { orderedScope = 0; }
+};

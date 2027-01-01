@@ -183,6 +183,50 @@ void testShiftedVertexBufferSourceMask() {
 
 }  // namespace
 
+void testDispatchCacheAndConcurrentOrder() {
+    DispatchCache cache;
+    const uint32_t tg1[3] = {8, 8, 1};
+    const uint32_t tg2[3] = {16, 8, 1};
+
+    CHECK(!cache.threadgroupMatches(tg1));
+    cache.setFitting(tg1);
+    CHECK(cache.threadgroupMatches(tg1));
+    CHECK(!cache.threadgroupMatches(tg2));
+    cache.invalidateFitting();
+    CHECK(!cache.threadgroupMatches(tg1));
+
+    // Unordered initial scope always needs memory and indirect registration.
+    CHECK(cache.needsMemoryOrder(false, false, false, 1));
+    CHECK(cache.needsIndirectOrder(false, 1, 1));
+
+    // Same concurrent scope with unchanged pipeline, memories, and indirect set skips both scans.
+    cache.markOrdered(1, 1);
+    CHECK(!cache.needsMemoryOrder(false, false, false, 1));
+    CHECK(!cache.needsIndirectOrder(false, 1, 1));
+
+    // Serial encoders always re-register because each dispatch opens a new hazard scope.
+    CHECK(cache.needsMemoryOrder(true, false, false, 1));
+    CHECK(cache.needsIndirectOrder(true, 1, 1));
+
+    // Pipeline or memory changes force memory scan; indirect version bump forces indirect scan.
+    CHECK(cache.needsMemoryOrder(false, true, false, 1));
+    CHECK(cache.needsMemoryOrder(false, false, true, 1));
+    CHECK(!cache.needsIndirectOrder(false, 1, 1));
+    CHECK(cache.needsIndirectOrder(false, 2, 1));
+
+    // Scope advance (barrier, wait, or copy refresh) forces both scans again.
+    CHECK(cache.needsMemoryOrder(false, false, false, 2));
+    CHECK(cache.needsIndirectOrder(false, 1, 2));
+    cache.markOrdered(2, 2);
+    CHECK(!cache.needsMemoryOrder(false, false, false, 2));
+    CHECK(!cache.needsIndirectOrder(false, 2, 2));
+
+    // Resetting after indirect command execution forces re-registration on next dispatch.
+    cache.resetOrder();
+    CHECK(cache.needsMemoryOrder(false, false, false, 2));
+    CHECK(cache.needsIndirectOrder(false, 2, 2));
+}
+
 int main() {
     testInitialStateAndReset();
     testOffsetAndSamplerSkipMemoryCodedAndVertexBind();
@@ -190,6 +234,7 @@ int main() {
     testRewriteRecordOnly();
     testSharedMetal4TableMultipleEncoders();
     testShiftedVertexBufferSourceMask();
+    testDispatchCacheAndConcurrentOrder();
     if (failures) return 1;
     std::puts("stage-versions: ok");
     return 0;
