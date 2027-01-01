@@ -1089,3 +1089,77 @@ kernel void run(texture_buffer<uint, access::read_write> halves [[texture(0)]], 
         require(contents<uint32_t>(words)[64 + i] == swapped, @"texel %u is %#x, not %#x", i, contents<uint32_t>(words)[64 + i], swapped);
     }
 }
+
+CASE("texture.ubwc-fast-clear-compute-write-cross-cb") {
+    // Fast-clear a private UBWC-eligible texture, overwrite it in compute without a trailing barrier in the same command buffer,
+    // then sample it from a separate command buffer (and also across event-split segments of one command buffer).
+    constexpr NSUInteger width = 64, height = 64;
+    id<MTLComputePipelineState> writeImage = kernel(@R"metal(
+kernel void run(texture2d<float, access::write> out [[texture(0)]], uint2 at [[thread_position_in_grid]]) {
+    float4 c = float4(float(at.x) / 63.0, float(at.y) / 63.0, 0.75, 1.0);
+    out.write(c, at);
+}
+)metal");
+    id<MTLComputePipelineState> sampleImage = kernel(@R"metal(
+kernel void run(texture2d<float, access::sample> src [[texture(0)]],
+                texture2d<float, access::write> dst [[texture(1)]],
+                uint2 at [[thread_position_in_grid]]) {
+    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);
+    float2 uv = (float2(at) + 0.5) / float2(64.0, 64.0);
+    dst.write(src.sample(s, uv), at);
+}
+)metal");
+
+    // 1. Separate command buffers: CB1 fast-clears to red and writes gradient in compute; CB2 samples into output.
+    id<MTLTexture> img = texture(textureDescriptor(MTLPixelFormatRGBA8Unorm, width, height, anyUse));
+    id<MTLTexture> out = texture(textureDescriptor(MTLPixelFormatRGBA8Unorm, width, height, anyUse));
+
+    id<MTLCommandBuffer> cb1 = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> clear = [cb1 renderCommandEncoderWithDescriptor:passTo(img, MTLClearColorMake(1, 0, 0, 1))];
+    [clear endEncoding];
+    id<MTLComputeCommandEncoder> comp = [cb1 computeCommandEncoder];
+    [comp setComputePipelineState:writeImage];
+    [comp setTexture:img atIndex:0];
+    [comp dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [comp endEncoding];
+    [cb1 commit];
+
+    id<MTLCommandBuffer> cb2 = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> samp = [cb2 computeCommandEncoder];
+    [samp setComputePipelineState:sampleImage];
+    [samp setTexture:img atIndex:0];
+    [samp setTexture:out atIndex:1];
+    [samp dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [samp endEncoding];
+    finish(cb2);
+    [cb1 waitUntilCompleted];
+    require(cb1.status == MTLCommandBufferStatusCompleted, @"%@", cb1.error);
+
+    expectPixels(out, @"fast-clear + compute write sampled in another command buffer",
+                 ^Color(int x, int y) { return {float(x) / 63.0f, float(y) / 63.0f, 0.75f, 1.0f}; }, 1.0f / 255.0f);
+
+    // 2. Same MTLCommandBuffer split into two Vulkan command-buffer segments via an MTLEvent.
+    id<MTLEvent> ev = [device newEvent];
+    require(ev, @"no event");
+    id<MTLTexture> img2 = texture(textureDescriptor(MTLPixelFormatRGBA8Unorm, width, height, anyUse));
+    id<MTLTexture> out2 = texture(textureDescriptor(MTLPixelFormatRGBA8Unorm, width, height, anyUse));
+    submit(^(id<MTLCommandBuffer> cb) {
+        id<MTLRenderCommandEncoder> clear2 = [cb renderCommandEncoderWithDescriptor:passTo(img2, MTLClearColorMake(0, 1, 0, 1))];
+        [clear2 endEncoding];
+        id<MTLComputeCommandEncoder> comp2 = [cb computeCommandEncoder];
+        [comp2 setComputePipelineState:writeImage];
+        [comp2 setTexture:img2 atIndex:0];
+        [comp2 dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [comp2 endEncoding];
+        [cb encodeSignalEvent:ev value:1];
+        [cb encodeWaitForEvent:ev value:1];
+        id<MTLComputeCommandEncoder> samp2 = [cb computeCommandEncoder];
+        [samp2 setComputePipelineState:sampleImage];
+        [samp2 setTexture:img2 atIndex:0];
+        [samp2 setTexture:out2 atIndex:1];
+        [samp2 dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [samp2 endEncoding];
+    });
+    expectPixels(out2, @"fast-clear + compute write sampled across split command-buffer segment",
+                 ^Color(int x, int y) { return {float(x) / 63.0f, float(y) / 63.0f, 0.75f, 1.0f}; }, 1.0f / 255.0f);
+}
