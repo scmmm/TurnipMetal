@@ -52,8 +52,8 @@ nir_def *loadRecord(nir_builder *, shader::Stage, uint32_t offset, unsigned word
 nir_def *pushConstant(nir_builder *, uint32_t offset, unsigned words);
 // The first vertex or instance, with what a command adds to it from that push constant.
 nir_def *addPushed(nir_builder *, const shader::CompileKey &, nir_def *base, uint32_t offset);
-nir_def *loadPushed(nir_builder *, uint32_t constant, uint32_t offset, unsigned words);       // of memory whose address is that push constant
-nir_def *loadArguments(nir_builder *, nir_def *address, uint32_t offset, unsigned words, nir_def *more = nullptr);         // of any other
+nir_def *loadPushed(nir_builder *, uint32_t constant, uint32_t offset, unsigned words, uint32_t alignment = 16);       // of memory whose address is that push constant
+nir_def *loadArguments(nir_builder *, nir_def *address, uint32_t offset, unsigned words, nir_def *more = nullptr, uint32_t alignment = 16);         // of any other
 nir_def *tileWords(nir_builder *, const shader::Arguments &, uint32_t offset, unsigned words);         // of the pass's shader::Tiles
 
 nir_def *loadInstance(nir_builder *, nir_def *base);   // Metal's instance_id, which counts from the base instance

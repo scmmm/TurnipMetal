@@ -184,22 +184,25 @@ nir_def *pushConstant(nir_builder *b, uint32_t offset, unsigned words) {
 
 static nir_def *recordAddress(nir_builder *b, shader::Stage stage) { return nir_pack_64_2x32(b, pushConstant(b, shader::recordAddressOffset(stage), 2)); }
 
-nir_def *loadArguments(nir_builder *b, nir_def *address, uint32_t offset, unsigned words, nir_def *more) {
+nir_def *loadArguments(nir_builder *b, nir_def *address, uint32_t offset, unsigned words, nir_def *more, uint32_t alignment) {
     auto *g = vector(GLSL_TYPE_UINT, words);
-    auto *record = nir_build_deref_cast_with_alignment(b, address, nir_var_mem_global, glsl_array_type(g, 0, 4), 0, 16, 0);
+    auto *record = nir_build_deref_cast_with_alignment(b, address, nir_var_mem_global, glsl_array_type(g, 0, 4), 0, alignment, 0);
     nir_def *index = nir_imm_int64(b, offset / 4);
     if (more) index = nir_iadd(b, index, nir_u2u64(b, nir_ushr_imm(b, more, 2)));
     return nir_load_deref_with_access(b, nir_build_deref_array(b, record, index), gl_access_qualifier(ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER | ACCESS_CAN_SPECULATE));
 }
 
 nir_def *loadRecord(nir_builder *b, shader::Stage stage, uint32_t offset, unsigned words, nir_def *more) {
-    return loadArguments(b, recordAddress(b, stage), offset, words, more);
+    return loadArguments(b, recordAddress(b, stage), offset, words, more, 16);
 }
 
-nir_def *loadPushed(nir_builder *b, uint32_t constant, uint32_t offset, unsigned words) {
-    return loadArguments(b, nir_pack_64_2x32(b, pushConstant(b, constant, 2)), offset, words);
+nir_def *loadPushed(nir_builder *b, uint32_t constant, uint32_t offset, unsigned words, uint32_t alignment) {
+    return loadArguments(b, nir_pack_64_2x32(b, pushConstant(b, constant, 2)), offset, words, nullptr, alignment);
 }
-static nir_def *loadCommandGrid(nir_builder *b, uint32_t offset, unsigned words) { return loadPushed(b, shader::commandGridOffset, offset, words); }
+static nir_def *loadCommandGrid(nir_builder *b, uint32_t offset, unsigned words) {
+    // DispatchCommand::grid lies at offset 120 (8 mod 16); ldg.k requires 16-byte alignment.
+    return loadPushed(b, shader::commandGridOffset, offset, words, 8);
+}
 
 // What the hardware is told of a dispatch and Turnip is not, as it is a command that says it.
 static bool readCommandGrid(nir_builder *b, nir_intrinsic_instr *i, void *) {
@@ -297,7 +300,9 @@ Value Translator::slots(const Input &input, llvm::Type *t, unsigned index) {
 // At OFFSET of where the buffers are.
 nir_def *Translator::bufferWords(uint32_t offset, unsigned words) {
     if (!stage.arguments.buffersApart) return recordWords(offset, words);
-    return loadPushed(&b, shader::bufferTableOffset(entry.stage), offset, words);
+    // DispatchCommand::kernelTable is 16-byte aligned; DrawCommand tables lie at 8 mod 16.
+    const uint32_t alignment = entry.stage == shader::Stage::Compute ? 16 : 8;
+    return loadPushed(&b, shader::bufferTableOffset(entry.stage), offset, words, alignment);
 }
 
 const Translator::Table *Translator::tableOf(nir_deref_instr *place) {
